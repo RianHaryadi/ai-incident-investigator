@@ -1,0 +1,68 @@
+{
+  "id": "eval-001-pool",
+  "description": "Classic pool exhaustion; deploy and historical note are distractors.",
+  "incident": {
+    "title": "Database connection pool exhaustion",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 3,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-001-pool",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {},
+      "relevance_reason": "db pool ratio 1.0 over threshold"
+    },
+    {
+      "key": "pool-max",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "db_pool_max",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "pool capacity baseline"
+    },
+    {
+      "key": "conn-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Database connection timeout while acquiring a connection",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-pool-01"
+    },
+    {
+      "key": "previous-similar",
+      "kind": "log",
+      "at": "2026-09-14T02:02:30Z",
+      "severity": "info",
+      "message": "Previous similar incident last week was caused by a bad schema migration; this window differs",
+      "relevance_reason": "error log: historical comparison"
+    },
+    {
+      "key": "hotfix",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "9.9.9",
+      "metadata": {
+        "note": "unrelated hotfix"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

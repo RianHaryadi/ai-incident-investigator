@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-006-oom",
+  "expected_root_cause": "memory_exhaustion",
+  "acceptable_causes": [
+    "memory_exhaustion"
+  ],
+  "relevant_evidence_keys": [
+    "oom",
+    "heap"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "docs-deploy"
+  ],
+  "notes": "OOM and heap growth support the cause; probe/deploy do not."
+}

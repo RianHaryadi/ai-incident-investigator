@@ -1,0 +1,63 @@
+{
+  "id": "eval-016-pool-3",
+  "description": "Pool exhaustion; health probe and search deploy are distractors.",
+  "incident": {
+    "title": "Pool saturated during checkout peak",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 2,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-016-pool-3",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0 over threshold"
+    },
+    {
+      "key": "conn-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Database connection timeout while checking out",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-pool-16"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "index-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T02:02:30Z",
+      "version": "8.1.2",
+      "metadata": {
+        "note": "search index mapping"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

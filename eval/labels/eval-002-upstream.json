@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-002-upstream",
+  "expected_root_cause": "upstream_dependency_error",
+  "acceptable_causes": [
+    "upstream_dependency_error"
+  ],
+  "relevant_evidence_keys": [
+    "checkout-5xx",
+    "inventory-timeout"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "batch-timeout"
+  ],
+  "notes": "Correct cause is upstream inventory; the mock cites only health/batch distractors."
+}

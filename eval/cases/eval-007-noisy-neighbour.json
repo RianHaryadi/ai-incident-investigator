@@ -1,0 +1,63 @@
+{
+  "id": "eval-007-noisy-neighbour",
+  "description": "Database contention comes from a neighbour job; health probe is noise.",
+  "incident": {
+    "title": "Pool saturation on shared database",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 5,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-007-noisy-neighbour",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "noisy-neighbour",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Shared database CPU reached 98% due to an analytics batch job",
+      "relevance_reason": "error log: shared dependency saturation",
+      "trace_id": "trace-noisy-07"
+    },
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:30Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0 while shared DB is saturated"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "analytics-config",
+      "kind": "deployment",
+      "at": "2026-09-14T02:02:30Z",
+      "version": "7.0.2",
+      "metadata": {
+        "note": "analytics schedule change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

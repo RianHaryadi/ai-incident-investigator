@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-017-upstream-3",
+  "expected_root_cause": "upstream_dependency_error",
+  "acceptable_causes": [
+    "upstream_dependency_error"
+  ],
+  "relevant_evidence_keys": [
+    "checkout-5xx",
+    "tax-timeout"
+  ],
+  "distractor_evidence_keys": [
+    "probe-5xx",
+    "batch-timeout"
+  ],
+  "notes": "Correct cause is upstream tax; mock cites only distractors."
+}

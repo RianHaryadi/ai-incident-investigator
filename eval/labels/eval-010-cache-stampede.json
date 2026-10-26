@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-010-cache-stampede",
+  "expected_root_cause": "cache_stampede",
+  "acceptable_causes": [
+    "cache_stampede"
+  ],
+  "relevant_evidence_keys": [
+    "cache-miss",
+    "db-fanout"
+  ],
+  "distractor_evidence_keys": [
+    "theme-change",
+    "health-5xx"
+  ],
+  "notes": "Cache miss storm and DB fan-out support the cause."
+}

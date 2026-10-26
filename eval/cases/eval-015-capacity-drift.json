@@ -1,0 +1,61 @@
+{
+  "id": "eval-015-capacity-drift",
+  "description": "Capacity/config drift; health probe is the only distractor.",
+  "incident": {
+    "title": "Errors after worker limit change",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 5,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-015-capacity-drift",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "queue-depth",
+      "kind": "log",
+      "at": "2026-09-14T02:00:30Z",
+      "severity": "error",
+      "message": "Thread pool queue depth increased after the worker concurrency limit was lowered",
+      "relevance_reason": "error log: capacity drift",
+      "trace_id": "trace-cap-15"
+    },
+    {
+      "key": "config-change",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Configuration rollout changed max_workers from 32 to 4",
+      "relevance_reason": "error log: configuration rollout",
+      "trace_id": "trace-cap-15b"
+    },
+    {
+      "key": "worker-config",
+      "kind": "deployment",
+      "at": "2026-09-14T02:01:30Z",
+      "version": "config-2026.09.14b",
+      "metadata": {
+        "max_workers": "4",
+        "previous_max_workers": "32"
+      },
+      "relevance_reason": "configuration rollout"
+    }
+  ]
+}

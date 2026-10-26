@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-005-deploy-regression",
+  "expected_root_cause": "deployment_regression",
+  "acceptable_causes": [
+    "deployment_regression"
+  ],
+  "relevant_evidence_keys": [
+    "npe-after-release",
+    "pricing-release"
+  ],
+  "distractor_evidence_keys": [
+    "probe-5xx",
+    "batch-timeout"
+  ],
+  "notes": "The release and its stack trace support regression; mock cites only distractors."
+}

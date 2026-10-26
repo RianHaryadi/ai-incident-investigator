@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-009-pool-config",
+  "expected_root_cause": "pool_configuration_mismatch",
+  "acceptable_causes": [
+    "pool_configuration_mismatch"
+  ],
+  "relevant_evidence_keys": [
+    "pool-config",
+    "config-applied",
+    "pool-used"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx"
+  ],
+  "notes": "Config rollout evidence explains the sudden capacity drop."
+}

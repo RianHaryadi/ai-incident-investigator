@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-003-pool-behind-errors",
+  "expected_root_cause": "database_connection_pool_exhaustion",
+  "acceptable_causes": [
+    "database_connection_pool_exhaustion"
+  ],
+  "relevant_evidence_keys": [
+    "conn-timeout",
+    "pool-ratio"
+  ],
+  "distractor_evidence_keys": [
+    "ui-deploy",
+    "cache-warm"
+  ],
+  "notes": "Pool evidence supports the actual cause; UI deploy and cache log are noise."
+}

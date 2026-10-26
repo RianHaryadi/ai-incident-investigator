@@ -1,0 +1,60 @@
+{
+  "id": "eval-008-dns",
+  "description": "DNS resolution failure; probe and copy change are distractors.",
+  "incident": {
+    "title": "Checkout failures with resolver errors",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 2,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-008-dns",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "dns",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "DNS resolution failed for inventory.internal with SERVFAIL",
+      "relevance_reason": "error log: name resolution",
+      "trace_id": "trace-dns-08"
+    },
+    {
+      "key": "dns-retry",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Retries exhausted after resolver returned SERVFAIL",
+      "relevance_reason": "error log: name resolution",
+      "trace_id": "trace-dns-08b"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "copy-change",
+      "kind": "deployment",
+      "at": "2026-09-14T02:02:30Z",
+      "version": "3.4.1",
+      "metadata": {
+        "note": "copy text change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-004-leak",
+  "expected_root_cause": "connection_leak",
+  "acceptable_causes": [
+    "connection_leak"
+  ],
+  "relevant_evidence_keys": [
+    "leak",
+    "pool-used"
+  ],
+  "distractor_evidence_keys": [
+    "restart-note",
+    "router-deploy"
+  ],
+  "notes": "Leak evidence explains why the pool never recovers; restart history is a distractor."
+}

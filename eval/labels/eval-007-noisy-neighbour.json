@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-007-noisy-neighbour",
+  "expected_root_cause": "noisy_neighbor_saturation",
+  "acceptable_causes": [
+    "noisy_neighbor_saturation"
+  ],
+  "relevant_evidence_keys": [
+    "noisy-neighbour",
+    "pool-used"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "analytics-config"
+  ],
+  "notes": "Neighbour saturation explains the pool pressure; probe/deploy are distractors."
+}

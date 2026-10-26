@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-016-pool-3",
+  "expected_root_cause": "database_connection_pool_exhaustion",
+  "acceptable_causes": [
+    "database_connection_pool_exhaustion"
+  ],
+  "relevant_evidence_keys": [
+    "pool-used",
+    "conn-timeout"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "index-deploy"
+  ],
+  "notes": "Pool evidence supports the cause even though a distractor ranks first."
+}

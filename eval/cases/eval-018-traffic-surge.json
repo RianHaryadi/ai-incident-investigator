@@ -1,0 +1,64 @@
+{
+  "id": "eval-018-traffic-surge",
+  "description": "Traffic surge; copy deploy and probe are distractors.",
+  "incident": {
+    "title": "Errors during traffic surge",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 4,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-018-traffic-surge",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "surge",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/api/checkout",
+        "status_class": "2xx"
+      },
+      "relevance_reason": "request latency and volume 5x baseline on checkout"
+    },
+    {
+      "key": "surge-log",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "warning",
+      "message": "Checkout traffic reached five times the pre-incident baseline",
+      "relevance_reason": "error log: traffic surge",
+      "trace_id": "trace-surge-18"
+    },
+    {
+      "key": "copy-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "2.0.0",
+      "metadata": {
+        "note": "marketing copy change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T02:02:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    }
+  ]
+}

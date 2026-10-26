@@ -1,0 +1,58 @@
+{
+  "id": "eval-004-leak",
+  "description": "Saturation is caused by a leak, not raw concurrency.",
+  "incident": {
+    "title": "Pool saturation on checkout service",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 2,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-004-leak",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "leak",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Connections are not returned to the pool after handler exceptions; leak suspected",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-leak-04"
+    },
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:30Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0"
+    },
+    {
+      "key": "restart-note",
+      "kind": "log",
+      "at": "2026-09-14T02:02:30Z",
+      "severity": "warning",
+      "message": "Previous incident was resolved by a restart but the underlying leak remained",
+      "relevance_reason": "error log: historical comparison"
+    },
+    {
+      "key": "router-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "1.8.1",
+      "metadata": {
+        "note": "routing config only"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

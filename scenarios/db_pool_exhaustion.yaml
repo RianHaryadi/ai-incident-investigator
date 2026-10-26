@@ -1,0 +1,35 @@
+# Scenario A — database connection pool exhaustion.
+#
+# Contract: docs/mvp-blueprint.md §8 and docs/metric-taxonomy.md (FROZEN).
+# Ground truth lives ONLY in this file (and in loaded scenario objects used by
+# tests/evaluation). It is never copied into telemetry payloads or prompts.
+#
+# `request_rate` is requests per second across the scenario window. The runner
+# always emits at least 20 requests so the detection minimum sample is met.
+
+id: db_pool_exhaustion
+description: Concurrent checkout traffic exhausts the database connection pool
+duration_seconds: 60
+seed: 7
+
+service:
+  name: checkout-api
+  environment: demo
+
+ground_truth:
+  root_cause: database_connection_pool_exhaustion
+  affected_service: checkout-api
+
+telemetry:
+  request_rate: 20
+  db_pool_max: 10
+  db_pool_used_ratio: 1.0
+  error_type: ConnectionTimeout
+  route: /api/checkout
+  method: POST
+
+expected:
+  incident_rule: db_pool_exhaustion
+  evidence_types:
+    - metric
+    - log

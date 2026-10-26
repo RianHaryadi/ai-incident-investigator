@@ -1,0 +1,65 @@
+{
+  "id": "eval-005-deploy-regression",
+  "description": "Deployment regression; probe and batch evidence are distractors.",
+  "incident": {
+    "title": "Errors after pricing release",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 3,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-005-deploy-regression",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "probe-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "batch-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:00:00Z",
+      "severity": "warning",
+      "message": "Nightly batch importer timed out against the reporting replica",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-batch-05"
+    },
+    {
+      "key": "npe-after-release",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "NullPointerException raised in the new pricing code path after release",
+      "relevance_reason": "error log: new code path",
+      "trace_id": "trace-npe-05",
+      "attributes": {
+        "release": "2026.09.14-1",
+        "route": "/api/checkout"
+      }
+    },
+    {
+      "key": "pricing-release",
+      "kind": "deployment",
+      "at": "2026-09-14T01:57:00Z",
+      "version": "2026.09.14-1",
+      "metadata": {
+        "commit": "c0ffee5",
+        "change": "pricing rewrite"
+      },
+      "relevance_reason": "deployment shortly before the incident"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "id": "eval-003-pool-behind-errors",
+  "description": "Errors are a symptom of pool exhaustion; rule label is less specific.",
+  "incident": {
+    "title": "Elevated 5xx across checkout",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 5,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-003-pool-behind-errors",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "conn-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Database connection timeout while checking out",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-pool-03"
+    },
+    {
+      "key": "pool-ratio",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:30Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0"
+    },
+    {
+      "key": "ui-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "4.2.0",
+      "metadata": {
+        "note": "frontend-only change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    },
+    {
+      "key": "cache-warm",
+      "kind": "log",
+      "at": "2026-09-14T02:02:30Z",
+      "severity": "info",
+      "message": "Cache warmup completed successfully",
+      "relevance_reason": "error log: informational noise"
+    }
+  ]
+}

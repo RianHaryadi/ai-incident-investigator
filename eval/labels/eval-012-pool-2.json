@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-012-pool-2",
+  "expected_root_cause": "database_connection_pool_exhaustion",
+  "acceptable_causes": [
+    "database_connection_pool_exhaustion"
+  ],
+  "relevant_evidence_keys": [
+    "pool-used",
+    "conn-timeout"
+  ],
+  "distractor_evidence_keys": [
+    "similar-incident",
+    "api-deploy"
+  ],
+  "notes": "Pool metrics and timeouts support the cause."
+}

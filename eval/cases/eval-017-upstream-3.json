@@ -1,0 +1,63 @@
+{
+  "id": "eval-017-upstream-3",
+  "description": "Upstream tax outage; probe/batch distractors rank first.",
+  "incident": {
+    "title": "Checkout errors from tax dependency",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 3,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-017-upstream-3",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "probe-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "batch-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:00:00Z",
+      "severity": "warning",
+      "message": "Nightly batch importer timed out against the reporting replica",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-batch-17"
+    },
+    {
+      "key": "checkout-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/api/checkout",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on checkout route"
+    },
+    {
+      "key": "tax-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Upstream tax service returned deadline exceeded for checkout calls",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-upstream-17"
+    }
+  ]
+}

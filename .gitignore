@@ -1,0 +1,36 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / web
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Test and runtime artifacts
+*.log
+postgres_data/
+playwright-report/
+test-results/
+reports/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

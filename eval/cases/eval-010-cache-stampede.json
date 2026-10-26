@@ -1,0 +1,60 @@
+{
+  "id": "eval-010-cache-stampede",
+  "description": "Cache stampede; theme deploy and health probe are distractors.",
+  "incident": {
+    "title": "Latency and errors after cache eviction",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 4,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-010-cache-stampede",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "cache-miss",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Cache miss storm after the primary cache node was evicted",
+      "relevance_reason": "error log: cache miss storm",
+      "trace_id": "trace-cache-10"
+    },
+    {
+      "key": "db-fanout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Each cache miss triggered a database read and amplified latency",
+      "relevance_reason": "error log: cache miss fan-out",
+      "trace_id": "trace-cache-10b"
+    },
+    {
+      "key": "theme-change",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "5.0.1",
+      "metadata": {
+        "note": "theme change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T02:02:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    }
+  ]
+}

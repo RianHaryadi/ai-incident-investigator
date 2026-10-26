@@ -1,0 +1,512 @@
+"""Deterministic incident detection (T3).
+
+Rules are evaluated from raw telemetry only; no LLM or external network call is
+made here. Thresholds and sample sizes come from :mod:`app.core.config`.
+
+Semantics (see docs/metric-taxonomy.md):
+
+* ``http_requests_total`` — every point is one increment (``value == 1``) and
+  carries ``status_class`` in its labels. Requests in a window are
+  ``SUM(value)``; 5xx errors are ``SUM(value) WHERE status_class = '5xx'``.
+* ``http_request_duration_ms`` — one sample per request; p95 uses nearest-rank
+  over the raw samples.
+* ``db_pool_used`` / ``db_pool_max`` — gauges; the ratio is
+  ``max(used) / max(max)`` within the window.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Sequence
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.errors import ApiError
+from app.core.logging import get_logger
+from app.models import Incident, Service
+from app.repositories import detection as repository
+from app.schemas.detection import (
+    DetectionResultItem,
+    DetectionRunRequest,
+    DetectionRunResponse,
+)
+from app.schemas.enums import IncidentStatus, Severity
+from app.services import correlation
+
+logger = get_logger(__name__)
+
+RULE_ERROR_RATE = "error_rate_spike"
+RULE_DB_POOL = "db_pool_exhaustion"
+
+RULE_TITLES = {
+    RULE_ERROR_RATE: "Elevated API error rate",
+    RULE_DB_POOL: "Database connection pool exhaustion",
+}
+
+_SEVERITY_ORDER = {
+    Severity.DEBUG: 0,
+    Severity.INFO: 1,
+    Severity.WARNING: 2,
+    Severity.ERROR: 3,
+    Severity.CRITICAL: 4,
+}
+
+
+@dataclass(frozen=True)
+class RuleEvaluation:
+    rule_id: str
+    triggered: bool
+    sufficient_sample: bool
+    reason: str
+    severity: Severity
+    started_at: datetime | None
+    peak_at: datetime | None
+    latest_at: datetime | None
+
+
+def percentile_nearest_rank(values: Sequence[float], percentile: float) -> float:
+    """Nearest-rank percentile over raw samples (no interpolation).
+
+    For 20 samples and ``percentile=0.95`` the rank is ``ceil(19) = 19`` and the
+    returned value is ``sorted[18]``.
+    """
+
+    if not values:
+        raise ValueError("percentile needs at least one sample")
+    if not 0 < percentile <= 1:
+        raise ValueError("percentile must be in (0, 1]")
+    ordered = sorted(values)
+    rank = math.ceil(percentile * len(ordered))
+    return ordered[rank - 1]
+
+
+def incident_fingerprint(
+    service_id: UUID, environment: str, rule_id: str
+) -> str:
+    """Stable sha256 hex of ``(service_id, environment, rule_id)``."""
+
+    payload = f"{service_id}:{environment}:{rule_id}"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _format_count(value: float) -> str:
+    return f"{value:.0f}" if float(value).is_integer() else f"{value:g}"
+
+
+def _max_severity(left: Severity, right: Severity) -> Severity:
+    return left if _SEVERITY_ORDER[left] >= _SEVERITY_ORDER[right] else right
+
+
+def _max_time(values: Sequence[datetime]) -> datetime | None:
+    return max(values) if values else None
+
+
+def _resolve_window(
+    payload: DetectionRunRequest, settings: Settings
+) -> tuple[datetime, datetime, int]:
+    requested = payload.window_seconds or settings.detection_window_seconds
+    now = datetime.now(timezone.utc)
+
+    if payload.from_ is not None and payload.to is not None:
+        start, end = payload.from_, payload.to
+    elif payload.from_ is not None:
+        start = payload.from_
+        end = start + timedelta(seconds=requested)
+    elif payload.to is not None:
+        end = payload.to
+        start = end - timedelta(seconds=requested)
+    else:
+        end = now
+        start = end - timedelta(seconds=requested)
+
+    if start >= end:
+        raise ApiError(
+            "DETECTION_INVALID_WINDOW",
+            "'from' must be earlier than 'to'",
+            status_code=422,
+        )
+
+    window_seconds = int((end - start).total_seconds())
+    if window_seconds > settings.detection_max_window_seconds:
+        raise ApiError(
+            "DETECTION_WINDOW_TOO_LARGE",
+            f"Window is {window_seconds}s; the maximum is "
+            f"{settings.detection_max_window_seconds}s",
+            status_code=422,
+        )
+    return start, end, window_seconds
+
+
+def _evaluate_error_rate(
+    session: Session,
+    *,
+    service: Service,
+    start: datetime,
+    end: datetime,
+    window_seconds: int,
+    settings: Settings,
+) -> RuleEvaluation:
+    points = repository.metric_points(
+        session,
+        service_id=service.id,
+        metric_names=("http_requests_total",),
+        start=start,
+        end=end,
+    )
+    total_requests = sum(point.value for point in points)
+    error_points = [
+        point
+        for point in points
+        if str(point.labels.get("status_class", "")).lower() == "5xx"
+    ]
+    error_requests = sum(point.value for point in error_points)
+    latest = _max_time([point.recorded_at for point in points])
+
+    threshold = settings.detection_error_rate_threshold
+    minimum = settings.detection_error_rate_min_requests
+
+    if total_requests < minimum:
+        return RuleEvaluation(
+            rule_id=RULE_ERROR_RATE,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: {_format_count(total_requests)} requests"
+                f" in {window_seconds}s window (minimum {minimum})"
+            ),
+            severity=settings.detection_error_rate_severity,
+            started_at=None,
+            peak_at=latest,
+            latest_at=latest,
+        )
+
+    ratio = error_requests / total_requests
+    triggered = ratio > threshold
+    if triggered:
+        reason = (
+            f"error ratio {ratio:.4f} ({_format_count(error_requests)}/"
+            f"{_format_count(total_requests)} requests are 5xx) > "
+            f"threshold {threshold:.2f} in {window_seconds}s window"
+        )
+    else:
+        reason = (
+            f"error ratio {ratio:.4f} ({_format_count(error_requests)}/"
+            f"{_format_count(total_requests)} requests are 5xx) <= "
+            f"threshold {threshold:.2f} in {window_seconds}s window"
+        )
+
+    started = (
+        min(point.recorded_at for point in error_points) if error_points else None
+    )
+    peak = (
+        max(point.recorded_at for point in error_points) if error_points else latest
+    )
+    return RuleEvaluation(
+        rule_id=RULE_ERROR_RATE,
+        triggered=triggered,
+        sufficient_sample=True,
+        reason=reason,
+        severity=settings.detection_error_rate_severity,
+        started_at=started,
+        peak_at=peak,
+        latest_at=latest,
+    )
+
+
+def _evaluate_db_pool(
+    session: Session,
+    *,
+    service: Service,
+    start: datetime,
+    end: datetime,
+    window_seconds: int,
+    settings: Settings,
+) -> RuleEvaluation:
+    points = repository.metric_points(
+        session,
+        service_id=service.id,
+        metric_names=("db_pool_used", "db_pool_max"),
+        start=start,
+        end=end,
+    )
+    used_points = [point for point in points if point.metric_name == "db_pool_used"]
+    max_points = [point for point in points if point.metric_name == "db_pool_max"]
+    timeout_error_type = settings.detection_connection_timeout_error_type
+    timeouts = repository.timeout_logs(
+        session,
+        service_id=service.id,
+        start=start,
+        end=end,
+        error_type=timeout_error_type,
+    )
+
+    capacity = max((point.value for point in max_points), default=0.0)
+    pool_samples = len(used_points)
+    ratio = (
+        max((point.value for point in used_points), default=0.0) / capacity
+        if capacity > 0
+        else 0.0
+    )
+    pool_sufficient = (
+        pool_samples >= settings.detection_db_pool_min_samples and capacity > 0
+    )
+    timeout_sufficient = len(timeouts) >= settings.detection_db_timeout_log_min
+    pool_triggered = (
+        pool_sufficient and ratio > settings.detection_db_pool_ratio_threshold
+    )
+    triggered = pool_triggered or timeout_sufficient
+
+    latest = _max_time(
+        [point.recorded_at for point in used_points]
+        + [event.occurred_at for event in timeouts]
+    )
+
+    if not pool_sufficient and not timeout_sufficient:
+        details = (
+            f"{pool_samples} db_pool_used samples (minimum "
+            f"{settings.detection_db_pool_min_samples})"
+        )
+        if capacity <= 0:
+            details += ", no positive db_pool_max"
+        return RuleEvaluation(
+            rule_id=RULE_DB_POOL,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: {details} and {len(timeouts)} "
+                f"{timeout_error_type} logs (minimum "
+                f"{settings.detection_db_timeout_log_min}) in {window_seconds}s"
+                " window"
+            ),
+            severity=settings.detection_db_pool_severity,
+            started_at=None,
+            peak_at=latest,
+            latest_at=latest,
+        )
+
+    reasons: list[str] = []
+    if pool_triggered:
+        reasons.append(
+            f"pool ratio {ratio:.2f} (max used "
+            f"{_format_count(max(point.value for point in used_points))}/"
+            f"{_format_count(capacity)}) > threshold "
+            f"{settings.detection_db_pool_ratio_threshold:.2f} with "
+            f"{pool_samples} samples"
+        )
+    elif pool_sufficient:
+        reasons.append(
+            f"pool ratio {ratio:.2f} <= threshold "
+            f"{settings.detection_db_pool_ratio_threshold:.2f}"
+        )
+    else:
+        reasons.append(
+            f"{pool_samples} db_pool_used samples < minimum "
+            f"{settings.detection_db_pool_min_samples}"
+        )
+
+    if timeout_sufficient:
+        reasons.append(
+            f"{len(timeouts)} {timeout_error_type} logs >= minimum "
+            f"{settings.detection_db_timeout_log_min}"
+        )
+    else:
+        reasons.append(
+            f"{len(timeouts)} {timeout_error_type} logs < minimum "
+            f"{settings.detection_db_timeout_log_min}"
+        )
+
+    started_candidates: list[datetime] = []
+    if pool_triggered:
+        threshold = settings.detection_db_pool_ratio_threshold
+        anomalous = [
+            point.recorded_at
+            for point in used_points
+            if point.value / capacity > threshold
+        ]
+        if anomalous:
+            started_candidates.append(min(anomalous))
+    if timeout_sufficient:
+        started_candidates.append(min(event.occurred_at for event in timeouts))
+
+    return RuleEvaluation(
+        rule_id=RULE_DB_POOL,
+        triggered=triggered,
+        sufficient_sample=True,
+        reason=f"{'; '.join(reasons)} in {window_seconds}s window",
+        severity=settings.detection_db_pool_severity,
+        started_at=min(started_candidates) if started_candidates else None,
+        peak_at=latest,
+        latest_at=latest,
+    )
+
+
+def _persist_incident(
+    session: Session,
+    *,
+    service: Service,
+    evaluation: RuleEvaluation,
+    window_start: datetime,
+    window_end: datetime,
+    settings: Settings,
+) -> tuple[Incident, str]:
+    fingerprint = incident_fingerprint(
+        service.id, service.environment, evaluation.rule_id
+    )
+    incident = repository.active_incident_for_update(session, fingerprint)
+    created = False
+    updated = False
+
+    if incident is None:
+        started_at = evaluation.started_at or window_start
+        incident = Incident(
+            service_id=service.id,
+            title=RULE_TITLES[evaluation.rule_id],
+            severity=evaluation.severity,
+            status=IncidentStatus.OPEN,
+            started_at=started_at,
+            rule_id=evaluation.rule_id,
+            occurrence_count=1,
+            last_detected_at=evaluation.latest_at or started_at,
+            fingerprint=fingerprint,
+        )
+        try:
+            with session.begin_nested():
+                session.add(incident)
+                session.flush()
+            created = True
+        except IntegrityError:
+            # A concurrent detection run created the active incident first.
+            session.expunge(incident)
+            incident = repository.active_incident_for_update(session, fingerprint)
+            if incident is None:
+                raise
+
+    if not created:
+        merged_severity = _max_severity(incident.severity, evaluation.severity)
+        if merged_severity != incident.severity:
+            incident.severity = merged_severity
+            updated = True
+        if (
+            evaluation.latest_at is not None
+            and evaluation.latest_at > incident.last_detected_at
+        ):
+            incident.last_detected_at = evaluation.latest_at
+            incident.occurrence_count += 1
+            updated = True
+
+    evidence_added = correlation.correlate_evidence(
+        session,
+        service=service,
+        incident=incident,
+        rule_id=evaluation.rule_id,
+        window_start=window_start,
+        window_end=window_end,
+        peak_at=evaluation.peak_at or incident.started_at,
+        settings=settings,
+    )
+
+    if created:
+        action = "created"
+    elif updated or evidence_added:
+        action = "updated"
+    else:
+        action = "unchanged"
+    return incident, action
+
+
+def run_detection(
+    session: Session, payload: DetectionRunRequest | None = None
+) -> DetectionRunResponse:
+    """Evaluate both rules for every matching service and upsert incidents."""
+
+    settings = get_settings()
+    request = payload or DetectionRunRequest()
+    window_start, window_end, window_seconds = _resolve_window(request, settings)
+
+    services = repository.list_services(
+        session,
+        service_name=request.service_name,
+        environment=request.environment,
+    )
+
+    results: list[DetectionResultItem] = []
+    created_count = 0
+    updated_count = 0
+
+    for service in services:
+        evaluations = (
+            _evaluate_error_rate(
+                session,
+                service=service,
+                start=window_start,
+                end=window_end,
+                window_seconds=window_seconds,
+                settings=settings,
+            ),
+            _evaluate_db_pool(
+                session,
+                service=service,
+                start=window_start,
+                end=window_end,
+                window_seconds=window_seconds,
+                settings=settings,
+            ),
+        )
+        for evaluation in evaluations:
+            action: str
+            incident_id = None
+            if not evaluation.triggered:
+                action = (
+                    "insufficient_sample"
+                    if not evaluation.sufficient_sample
+                    else "not_triggered"
+                )
+            else:
+                incident, action = _persist_incident(
+                    session,
+                    service=service,
+                    evaluation=evaluation,
+                    window_start=window_start,
+                    window_end=window_end,
+                    settings=settings,
+                )
+                incident_id = incident.id
+                if action == "created":
+                    created_count += 1
+                elif action == "updated":
+                    updated_count += 1
+
+            results.append(
+                DetectionResultItem(
+                    service=service.name,
+                    environment=service.environment,
+                    rule=evaluation.rule_id,
+                    triggered=evaluation.triggered,
+                    reason=evaluation.reason,
+                    incident_id=incident_id,
+                    action=action,
+                )
+            )
+
+    try:
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        logger.exception("Failed to persist detection results")
+        raise ApiError(
+            "DATABASE_ERROR", "Could not persist detection results", status_code=503
+        ) from None
+
+    return DetectionRunResponse(
+        evaluated_services=len(services),
+        evaluated_rules=len(RULE_TITLES),
+        incidents_created=created_count,
+        incidents_updated=updated_count,
+        results=results,
+    )

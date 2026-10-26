@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-015-capacity-drift",
+  "expected_root_cause": "capacity_or_configuration_drift",
+  "acceptable_causes": [
+    "capacity_or_configuration_drift"
+  ],
+  "relevant_evidence_keys": [
+    "queue-depth",
+    "config-change",
+    "worker-config"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx"
+  ],
+  "notes": "Concurrency change explains the queueing; rank 2 of the mock matches this cause."
+}

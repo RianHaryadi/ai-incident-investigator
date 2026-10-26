@@ -1,0 +1,58 @@
+{
+  "id": "eval-012-pool-2",
+  "description": "Pool exhaustion; similar-incident note and deploy are distractors.",
+  "incident": {
+    "title": "Database pool exhaustion recurrence",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 2,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-012-pool-2",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:00Z",
+      "metric_name": "db_pool_used",
+      "value": 10.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0 over threshold"
+    },
+    {
+      "key": "conn-timeout",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "Database connection timeout while acquiring a connection",
+      "relevance_reason": "ConnectionTimeout error log",
+      "trace_id": "trace-pool-12"
+    },
+    {
+      "key": "similar-incident",
+      "kind": "log",
+      "at": "2026-09-14T02:02:30Z",
+      "severity": "info",
+      "message": "A similar incident last week was traced to a load generator; this incident shows a different evidence pattern",
+      "relevance_reason": "error log: historical comparison"
+    },
+    {
+      "key": "api-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "6.2.0",
+      "metadata": {
+        "note": "API contract-only change"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

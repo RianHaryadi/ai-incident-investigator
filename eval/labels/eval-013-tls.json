@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-013-tls",
+  "expected_root_cause": "tls_certificate_expiry",
+  "acceptable_causes": [
+    "tls_certificate_expiry"
+  ],
+  "relevant_evidence_keys": [
+    "tls-expired",
+    "x509"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "docs-deploy"
+  ],
+  "notes": "TLS/x509 evidence supports the cause."
+}

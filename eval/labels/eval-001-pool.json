@@ -1,0 +1,17 @@
+{
+  "case_id": "eval-001-pool",
+  "expected_root_cause": "database_connection_pool_exhaustion",
+  "acceptable_causes": [
+    "database_connection_pool_exhaustion"
+  ],
+  "relevant_evidence_keys": [
+    "pool-used",
+    "pool-max",
+    "conn-timeout"
+  ],
+  "distractor_evidence_keys": [
+    "previous-similar",
+    "hotfix"
+  ],
+  "notes": "Relevant evidence is the saturated pool and connection timeouts."
+}

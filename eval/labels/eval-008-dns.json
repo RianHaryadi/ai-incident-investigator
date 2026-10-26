@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-008-dns",
+  "expected_root_cause": "dns_resolution_failure",
+  "acceptable_causes": [
+    "dns_resolution_failure"
+  ],
+  "relevant_evidence_keys": [
+    "dns",
+    "dns-retry"
+  ],
+  "distractor_evidence_keys": [
+    "health-5xx",
+    "copy-change"
+  ],
+  "notes": "Resolver errors support the cause; probe/deploy do not."
+}

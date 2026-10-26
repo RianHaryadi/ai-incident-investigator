@@ -1,0 +1,60 @@
+{
+  "id": "eval-013-tls",
+  "description": "Certificate expiry; health probe and docs deploy are distractors.",
+  "incident": {
+    "title": "TLS failures at upstream gateway",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 3,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-013-tls",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "tls-expired",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "TLS handshake failed: peer certificate has expired",
+      "relevance_reason": "error log: TLS handshake",
+      "trace_id": "trace-tls-13"
+    },
+    {
+      "key": "x509",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "error",
+      "message": "x509 certificate for upstream gateway expired at midnight",
+      "relevance_reason": "error log: certificate expiry",
+      "trace_id": "trace-tls-13b"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "docs-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T02:02:30Z",
+      "version": "1.0.3",
+      "metadata": {
+        "note": "docs only"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

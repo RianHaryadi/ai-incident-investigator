@@ -1,0 +1,16 @@
+{
+  "case_id": "eval-018-traffic-surge",
+  "expected_root_cause": "traffic_surge",
+  "acceptable_causes": [
+    "traffic_surge"
+  ],
+  "relevant_evidence_keys": [
+    "surge",
+    "surge-log"
+  ],
+  "distractor_evidence_keys": [
+    "copy-deploy",
+    "health-5xx"
+  ],
+  "notes": "Volume evidence supports the cause; deploy/probe do not."
+}

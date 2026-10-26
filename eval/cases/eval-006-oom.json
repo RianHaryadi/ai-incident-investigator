@@ -1,0 +1,60 @@
+{
+  "id": "eval-006-oom",
+  "description": "Memory pressure; health probe and docs deploy are distractors.",
+  "incident": {
+    "title": "Error burst with worker restarts",
+    "severity": "warning",
+    "status": "open",
+    "rule_id": "error_rate_spike",
+    "occurrence_count": 4,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-006-oom",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "oom",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "error",
+      "message": "Container terminated with OOMKilled after heap usage grew steadily",
+      "relevance_reason": "error log: OOMKilled",
+      "trace_id": "trace-oom-06"
+    },
+    {
+      "key": "heap",
+      "kind": "log",
+      "at": "2026-09-14T02:01:30Z",
+      "severity": "warning",
+      "message": "Worker heap usage doubled over the last hour before the error burst",
+      "relevance_reason": "error log: memory pressure",
+      "trace_id": "trace-heap-06"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T01:59:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    },
+    {
+      "key": "docs-deploy",
+      "kind": "deployment",
+      "at": "2026-09-14T02:02:30Z",
+      "version": "2.1.4",
+      "metadata": {
+        "note": "documentation site only"
+      },
+      "relevance_reason": "deployment outside causal window"
+    }
+  ]
+}

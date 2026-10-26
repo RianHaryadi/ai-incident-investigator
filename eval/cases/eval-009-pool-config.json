@@ -1,0 +1,64 @@
+{
+  "id": "eval-009-pool-config",
+  "description": "Pool capacity was reduced; health probe is a distractor.",
+  "incident": {
+    "title": "Pool exhaustion after config rollout",
+    "severity": "critical",
+    "status": "open",
+    "rule_id": "db_pool_exhaustion",
+    "occurrence_count": 3,
+    "started_at": "2026-09-14T02:00:00Z",
+    "last_detected_at": "2026-09-14T02:05:00Z"
+  },
+  "service": {
+    "name": "eval-009-pool-config",
+    "environment": "eval"
+  },
+  "evidence": [
+    {
+      "key": "pool-config",
+      "kind": "deployment",
+      "at": "2026-09-14T01:59:30Z",
+      "version": "config-2026.09.14",
+      "metadata": {
+        "pool_size": "2",
+        "previous_pool_size": "10"
+      },
+      "relevance_reason": "configuration rollout"
+    },
+    {
+      "key": "config-applied",
+      "kind": "log",
+      "at": "2026-09-14T02:01:00Z",
+      "severity": "warning",
+      "message": "Connection pool size configured to 2 after the configuration rollout",
+      "relevance_reason": "error log: configuration mismatch",
+      "trace_id": "trace-config-09"
+    },
+    {
+      "key": "pool-used",
+      "kind": "metric",
+      "at": "2026-09-14T02:01:30Z",
+      "metric_name": "db_pool_used",
+      "value": 2.0,
+      "unit": "connections",
+      "labels": {
+        "pool": "primary"
+      },
+      "relevance_reason": "db pool ratio 1.0 against the reduced pool"
+    },
+    {
+      "key": "health-5xx",
+      "kind": "metric",
+      "at": "2026-09-14T02:02:30Z",
+      "metric_name": "http_requests_total",
+      "value": 1.0,
+      "unit": "count",
+      "labels": {
+        "route": "/health",
+        "status_class": "5xx"
+      },
+      "relevance_reason": "5xx ratio elevated on /health probe"
+    }
+  ]
+}

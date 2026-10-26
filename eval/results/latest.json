@@ -1,0 +1,1442 @@
+{
+  "cases": [
+    {
+      "case_id": "eval-001-pool",
+      "result": {
+        "case_id": "eval-001-pool",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "conn-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "database_connection_pool_exhaustion"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "conn-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "hotfix",
+          "previous-similar"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "database_connection_pool_exhaustion",
+        "notes": "Relevant evidence is the saturated pool and connection timeouts.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "conn-timeout",
+          "pool-max",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": true,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-002-upstream",
+      "result": {
+        "case_id": "eval-002-upstream",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "health-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "upstream_dependency_error"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "health-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "batch-timeout",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "upstream_dependency_error",
+        "notes": "Correct cause is upstream inventory; the mock cites only health/batch distractors.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "checkout-5xx",
+          "inventory-timeout"
+        ],
+        "supported_claim_count": 0,
+        "top1_correct": true,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 2,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-003-pool-behind-errors",
+      "result": {
+        "case_id": "eval-003-pool-behind-errors",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-ratio"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "pool-ratio"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "database_connection_pool_exhaustion"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-ratio"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "pool-ratio"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "cache-warm",
+          "ui-deploy"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "database_connection_pool_exhaustion",
+        "notes": "Pool evidence supports the actual cause; UI deploy and cache log are noise.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "conn-timeout",
+          "pool-ratio"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-004-leak",
+      "result": {
+        "case_id": "eval-004-leak",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "leak",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "connection_leak"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "leak",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "restart-note",
+          "router-deploy"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "connection_leak",
+        "notes": "Leak evidence explains why the pool never recovers; restart history is a distractor.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "leak",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-005-deploy-regression",
+      "result": {
+        "case_id": "eval-005-deploy-regression",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "deployment_regression"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "batch-timeout",
+          "probe-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "deployment_regression",
+        "notes": "The release and its stack trace support regression; mock cites only distractors.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "npe-after-release",
+          "pricing-release"
+        ],
+        "supported_claim_count": 0,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 2,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-006-oom",
+      "result": {
+        "case_id": "eval-006-oom",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "oom"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "oom"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "memory_exhaustion"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "oom"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "oom"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "docs-deploy",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "memory_exhaustion",
+        "notes": "OOM and heap growth support the cause; probe/deploy do not.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "heap",
+          "oom"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-007-noisy-neighbour",
+      "result": {
+        "case_id": "eval-007-noisy-neighbour",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "noisy-neighbour"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "noisy-neighbour"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "noisy_neighbor_saturation"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "noisy-neighbour"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "noisy-neighbour"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "analytics-config",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "noisy_neighbor_saturation",
+        "notes": "Neighbour saturation explains the pool pressure; probe/deploy are distractors.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "noisy-neighbour",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-008-dns",
+      "result": {
+        "case_id": "eval-008-dns",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "dns",
+              "health-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "dns"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "dns_resolution_failure"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "dns",
+              "health-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "dns"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "copy-change",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "dns_resolution_failure",
+        "notes": "Resolver errors support the cause; probe/deploy do not.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "dns",
+          "dns-retry"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-009-pool-config",
+      "result": {
+        "case_id": "eval-009-pool-config",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "config-applied",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "pool_configuration_mismatch"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "config-applied",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "pool_configuration_mismatch",
+        "notes": "Config rollout evidence explains the sudden capacity drop.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "config-applied",
+          "pool-config",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-010-cache-stampede",
+      "result": {
+        "case_id": "eval-010-cache-stampede",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "cache-miss",
+              "db-fanout"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "db-fanout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "cache_stampede"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "cache-miss",
+              "db-fanout"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "db-fanout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "health-5xx",
+          "theme-change"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "cache_stampede",
+        "notes": "Cache miss storm and DB fan-out support the cause.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "cache-miss",
+          "db-fanout"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-011-upstream-2",
+      "result": {
+        "case_id": "eval-011-upstream-2",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "upstream_dependency_error"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "batch-timeout",
+          "probe-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "upstream_dependency_error",
+        "notes": "Correct cause is upstream shipping; mock cites only distractors.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "checkout-5xx",
+          "shipping-timeout"
+        ],
+        "supported_claim_count": 0,
+        "top1_correct": true,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 2,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-012-pool-2",
+      "result": {
+        "case_id": "eval-012-pool-2",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "conn-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "database_connection_pool_exhaustion"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "conn-timeout",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "conn-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "api-deploy",
+          "similar-incident"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "database_connection_pool_exhaustion",
+        "notes": "Pool metrics and timeouts support the cause.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "conn-timeout",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": true,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-013-tls",
+      "result": {
+        "case_id": "eval-013-tls",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "tls-expired"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "tls-expired"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "tls_certificate_expiry"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "tls-expired"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "tls-expired"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "docs-deploy",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "tls_certificate_expiry",
+        "notes": "TLS/x509 evidence supports the cause.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "tls-expired",
+          "x509"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-014-leak-2",
+      "result": {
+        "case_id": "eval-014-leak-2",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "leak",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "connection_leak"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "leak",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "health",
+          "worker-deploy"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "connection_leak",
+        "notes": "Leaked sessions explain the never-recovering pool.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "leak",
+          "pool-max",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-015-capacity-drift",
+      "result": {
+        "case_id": "eval-015-capacity-drift",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "queue-depth"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "queue-depth"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "capacity_or_configuration_drift"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "queue-depth"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "queue-depth"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "capacity_or_configuration_drift",
+        "notes": "Concurrency change explains the queueing; rank 2 of the mock matches this cause.",
+        "recall_at_3": true,
+        "reciprocal_rank": 0.5,
+        "relevant_evidence_keys": [
+          "config-change",
+          "queue-depth",
+          "worker-config"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-016-pool-3",
+      "result": {
+        "case_id": "eval-016-pool-3",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "database_connection_pool_exhaustion"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "database_connection_pool_exhaustion",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "health-5xx",
+              "pool-used"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "pool-used"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "health-5xx",
+          "index-deploy"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "database_connection_pool_exhaustion",
+        "notes": "Pool evidence supports the cause even though a distractor ranks first.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "conn-timeout",
+          "pool-used"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": true,
+        "top_cause": "database_connection_pool_exhaustion",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-017-upstream-3",
+      "result": {
+        "case_id": "eval-017-upstream-3",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "upstream_dependency_error"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout",
+              "probe-5xx"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": false,
+            "supporting_evidence_keys": [
+              "batch-timeout"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "batch-timeout",
+          "probe-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "upstream_dependency_error",
+        "notes": "Correct cause is upstream tax; mock cites only distractors.",
+        "recall_at_3": true,
+        "reciprocal_rank": 1.0,
+        "relevant_evidence_keys": [
+          "checkout-5xx",
+          "tax-timeout"
+        ],
+        "supported_claim_count": 0,
+        "top1_correct": true,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 2,
+        "valid_evidence_reference_count": 3
+      }
+    },
+    {
+      "case_id": "eval-018-traffic-surge",
+      "result": {
+        "case_id": "eval-018-traffic-surge",
+        "claim_count": 2,
+        "conclusion": "likely_cause",
+        "error_code": null,
+        "evidence_reference_count": 3,
+        "hypotheses": [
+          {
+            "cause": "upstream_dependency_error",
+            "confidence": 0.82,
+            "contradicting_evidence_keys": [],
+            "rank": 1,
+            "supporting_evidence_keys": [
+              "surge",
+              "surge-log"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "confidence": 0.41,
+            "contradicting_evidence_keys": [],
+            "rank": 2,
+            "supporting_evidence_keys": [
+              "surge-log"
+            ]
+          }
+        ],
+        "invalid_evidence_reference_count": 0,
+        "invalid_evidence_reference_keys": [],
+        "prompt_version": "investigation-v1",
+        "status": "completed"
+      },
+      "score": {
+        "acceptable_causes": [
+          "traffic_surge"
+        ],
+        "claim_count": 2,
+        "claims": [
+          {
+            "cause": "upstream_dependency_error",
+            "rank": 1,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "surge",
+              "surge-log"
+            ]
+          },
+          {
+            "cause": "capacity_or_configuration_drift",
+            "rank": 2,
+            "supported": true,
+            "supporting_evidence_keys": [
+              "surge-log"
+            ]
+          }
+        ],
+        "distractor_evidence_keys": [
+          "copy-deploy",
+          "health-5xx"
+        ],
+        "evidence_reference_count": 3,
+        "expected_root_cause": "traffic_surge",
+        "notes": "Volume evidence supports the cause; deploy/probe do not.",
+        "recall_at_3": false,
+        "reciprocal_rank": 0.0,
+        "relevant_evidence_keys": [
+          "surge",
+          "surge-log"
+        ],
+        "supported_claim_count": 2,
+        "top1_correct": false,
+        "top_cause": "upstream_dependency_error",
+        "unsupported_claim_count": 0,
+        "valid_evidence_reference_count": 3
+      }
+    }
+  ],
+  "dataset": {
+    "case_count": 18,
+    "case_dir": "eval/cases",
+    "fingerprint": "b1cefa9bd4690be2",
+    "label_dir": "eval/labels",
+    "name": "held-out-v1",
+    "split": "held-out"
+  },
+  "generated_at": "2026-10-26T02:46:38.228513Z",
+  "metrics": {
+    "case_count": 18,
+    "claim_count": 36,
+    "completed_count": 18,
+    "evidence_reference_count": 54,
+    "evidence_validity": 1.0,
+    "failed_count": 0,
+    "mrr": 0.361111,
+    "recall_at_3": 0.388889,
+    "supported_claim_count": 28,
+    "top1_accuracy": 0.333333,
+    "unsupported_claim_count": 8,
+    "unsupported_claim_rate": 0.222222,
+    "valid_evidence_reference_count": 54
+  },
+  "provider": {
+    "deterministic": true,
+    "disclaimer": "Mock provider is a deterministic regression baseline for the pipeline (prompt construction, validation, persistence). It is NOT a claim about production LLM quality. Held-out labels are loaded only after all investigations finish.",
+    "mode": "valid",
+    "model": "mock-model",
+    "name": "mock"
+  },
+  "schema_version": "1.0"
+}

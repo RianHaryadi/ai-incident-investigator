@@ -1,0 +1,17 @@
+{
+  "case_id": "eval-014-leak-2",
+  "expected_root_cause": "connection_leak",
+  "acceptable_causes": [
+    "connection_leak"
+  ],
+  "relevant_evidence_keys": [
+    "leak",
+    "pool-used",
+    "pool-max"
+  ],
+  "distractor_evidence_keys": [
+    "worker-deploy",
+    "health"
+  ],
+  "notes": "Leaked sessions explain the never-recovering pool."
+}
