@@ -121,6 +121,48 @@ class IngestResult(BaseModel):
     errors: list[IngestErrorItem] = Field(default_factory=list)
 
 
+class LogEventOut(BaseModel):
+    """Read-only analytics view of one stored log event."""
+
+    id: UUID
+    service_name: str
+    environment: str
+    severity: Severity
+    message: str
+    trace_id: str | None = None
+    occurred_at: datetime
+    attributes: dict[str, Any] = Field(default_factory=dict)
+
+
+class MetricPointOut(BaseModel):
+    """Read-only analytics view of one stored metric point."""
+
+    id: UUID
+    service_name: str
+    environment: str
+    metric_name: str
+    value: float
+    unit: str
+    recorded_at: datetime
+    labels: dict[str, Any] = Field(default_factory=dict)
+
+
+class LogQueryResponse(BaseModel):
+    """Paginated log query result; ``total`` counts every matching row."""
+
+    items: list[LogEventOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class MetricQueryResponse(BaseModel):
+    items: list[MetricPointOut]
+    total: int
+    limit: int
+    offset: int
+
+
 class ServiceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

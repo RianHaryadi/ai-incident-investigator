@@ -1,4 +1,4 @@
-# API — v1 (T2 ingestion + T3 detection/incidents + T5 investigations)
+# API — v1 (T2 ingestion + T3 detection/incidents + T5 investigations + query analytics)
 
 Dokumen ini merangkum kontrak HTTP yang sudah diimplementasikan pada T2
 (schema database + telemetry ingestion), T3 (detection deterministik serta
@@ -34,6 +34,7 @@ mock default).
 | Ukuran `attributes`/`labels`/`metadata` (JSON terserialisasi) | 16384 byte | `TELEMETRY_ATTRIBUTES_MAX_BYTES` | item ditolak |
 | Timestamp | wajib timezone-aware | — | item ditolak |
 | `severity` | `debug`, `info`, `warning`, `error`, `critical` (input case-insensitive) | enum `app.schemas.enums.Severity` | item ditolak |
+| Query `limit` (GET log/metric) | 1–100, default 50 | — | `422 VALIDATION_ERROR` |
 
 Aturan ingestion:
 
@@ -65,6 +66,58 @@ curl -s http://localhost:8000/api/v1/services
   }
 ]
 ```
+
+## Autentikasi ingest (opsional, default OFF)
+
+Setelan `INGEST_API_KEY` (environment backend) mengaktifkan autentikasi untuk
+endpoint **ingest** saja:
+
+| Endpoint | Dilindungi saat `INGEST_API_KEY` diset |
+|---|---|
+| `POST /api/v1/telemetry/logs` | ya |
+| `POST /api/v1/telemetry/metrics` | ya |
+| `POST /api/v1/deployments` | ya |
+| `GET ...` (semua endpoint baca) | tidak — tetap mengikuti default repo (tanpa auth) |
+
+- **Default OFF di `APP_ENV=local`:** nilai kosong = perilaku lama. Di environment lain, key kosong ditolak (`503 INGEST_NOT_CONFIGURED`).
+- Header: `X-Ingest-Key: <nilai yang sama>`. Perbandingan memakai
+  constant-time compare; nilai key tidak pernah ikut di-echo atau di-log.
+- Gagal: `401 INGEST_API_KEY_MISSING` (header absen) atau
+  `401 INGEST_API_KEY_INVALID` (nilai salah), dengan envelope error biasa.
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/telemetry/logs \
+  -H 'Content-Type: application/json' \
+  -H "X-Ingest-Key: $INGEST_API_KEY" \
+  -d '{"events":[...]}'
+```
+
+Client packages (`packages/investigator-client-py`, `...-ts`) dan
+`scripts/run_scenario.py` membaca `INGEST_API_KEY` dari environment (client TS/Py
+juga menerima `INVESTIGATOR_INGEST_KEY`, runner juga menerima `--ingest-key`)
+dan mengirimkannya secara otomatis, sehingga tooling internal tetap jalan bila
+key dinyalakan.
+
+## Autentikasi operator (mutasi)
+
+Empat endpoint yang mengubah state memerlukan `X-Operator-Key` yang nilainya
+sama dengan `OPERATOR_API_KEY` (terpisah dari `INGEST_API_KEY`):
+
+| Endpoint | Dilindungi |
+|---|---|
+| `POST /api/v1/detection/run` | ya |
+| `PATCH /api/v1/incidents/{id}/acknowledge` | ya |
+| `PATCH /api/v1/incidents/{id}/resolve` | ya |
+| `POST /api/v1/incidents/{id}/investigations` | ya |
+
+Perbandingan memakai `hmac.compare_digest`; nilai key tidak di-log/di-echo.
+Di `APP_ENV=local`, key kosong masih membuka endpoint (kompatibilitas lama);
+di environment lain key kosong menolak dengan `503 OPERATOR_NOT_CONFIGURED`.
+Header absen -> `401 OPERATOR_API_KEY_MISSING`; salah -> `401 OPERATOR_API_KEY_INVALID`.
+
+Audit actor berasal dari `OPERATOR_ACTOR` (default `operator`), bukan dari body.
+Field `actor` di `PATCH acknowledge/resolve` tetap diterima untuk kompatibilitas,
+tetapi **deprecated dan diabaikan**.
 
 ## `POST /api/v1/telemetry/logs`
 
@@ -191,25 +244,125 @@ Response `201`:
 }
 ```
 
+## `GET /api/v1/telemetry/logs`
+
+Query read-only untuk analitik insiden: filter + pagination, **tanpa**
+full-text search dan tanpa agregasi (lihat "Batasan analitik" di bawah).
+
+| Query param | Tipe | Default | Catatan |
+|---|---|---|---|
+| `service_name` | string | — | exact match |
+| `environment` | string | — | exact match |
+| `severity` | enum | — | `debug`…`critical` |
+| `trace_id` | string ≤128 | — | exact match |
+| `from` | datetime | — | inclusive, wajib timezone-aware |
+| `to` | datetime | — | inclusive, wajib timezone-aware |
+| `limit` | int 1–100 | 50 | di luar rentang → `422 VALIDATION_ERROR` |
+| `offset` | int ≥0 | 0 | di luar rentang → `422 VALIDATION_ERROR` |
+
+Urutan **deterministik**: `occurred_at` DESC lalu `id` DESC (pagination tidak
+menggeser baris dengan timestamp sama). `from` > `to` →
+`422 TELEMETRY_INVALID_TIME_RANGE`.
+
+```bash
+curl -s 'http://localhost:8000/api/v1/telemetry/logs?service_name=checkout-api&environment=demo&severity=error&from=2026-10-23T01:00:00Z&to=2026-10-23T02:00:00Z&limit=50&offset=0'
+```
+
+Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "id": "uuid",
+      "service_name": "checkout-api",
+      "environment": "demo",
+      "severity": "error",
+      "message": "Database connection timeout",
+      "trace_id": "trace-001",
+      "occurred_at": "2026-10-23T01:32:00Z",
+      "attributes": {"route": "/api/checkout", "error_type": "ConnectionTimeout"}
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+`total` adalah jumlah **semua** baris yang cocok dengan filter (bukan hanya
+halaman ini).
+
+## `GET /api/v1/telemetry/metrics`
+
+Kontrak yang sama dengan query logs, dengan param `metric_name` (exact match)
+pengganti `severity`/`trace_id`, dan urutan `recorded_at` DESC lalu `id` DESC.
+
+```bash
+curl -s 'http://localhost:8000/api/v1/telemetry/metrics?metric_name=http_request_duration_ms&from=2026-10-23T01:00:00Z&limit=20'
+```
+
+Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "id": "uuid",
+      "service_name": "checkout-api",
+      "environment": "demo",
+      "metric_name": "http_request_duration_ms",
+      "value": 1834.5,
+      "unit": "ms",
+      "recorded_at": "2026-10-23T01:32:00Z",
+      "labels": {"route": "/api/checkout"}
+    }
+  ],
+  "total": 1,
+  "limit": 20,
+  "offset": 0
+}
+```
+
+### Batasan analitik
+
+Kedua endpoint ini **incident analytics**, bukan platform log analytics:
+
+- Tidak ada full-text search pada `message`, tidak ada parser/grok, tidak ada
+  pencarian lintas `attributes`.
+- Tidak ada agregasi server-side (rate, p95, group-by): caller menghitung dari
+  halaman metric yang diambil (mis. `limit=100` per window).
+- Tidak ada retensi/rollup/export. Untuk kebutuhan itu gunakan backend log
+  khusus (Loki/Stackdriver/dll.) dan biarkan repo ini fokus pada deteksi
+  incident.
+
 ## Health
 
 | Endpoint | Sukses | Gagal |
 |---|---|---|
 | `GET /health/live` | `200 {"status": "ok"}` | — |
-| `GET /health/ready` | `200 {"status": "ready", "database": "ok"}` | `503 NOT_READY` |
+| `GET /health/ready` | `200 {"status": "ready", "database": "ok", "migrations": "current"}` | `503 NOT_READY` |
 
 `/health/live` tidak menyentuh database. `/health/ready` menjalankan `SELECT 1`
-dan mengembalikan `503` bila koneksi database gagal (termasuk `DATABASE_URL`
-tidak valid).
+**dan** membandingkan revision Alembic yang tercatat di database dengan seluruh
+head migration; bila koneksi database gagal, `DATABASE_URL` tidak valid, atau
+skema belum sama dengan head migration, respons `503 NOT_READY` dengan pesan
+generik `"Service is not ready"` (tanpa menyebut revision atau nama tabel).
+Field `migrations` bernilai `"current"` hanya ketika skema sudah sama dengan
+head migration. Lokasi script migration dibaca dari `ALEMBIC_SCRIPT_LOCATION`
+(nilai relatif relatif terhadap working directory; produksi memakai path absolut).
 
 ## Daftar kode error T2
 
 | HTTP | code | Penyebab |
 |---|---|---|
+| 401 | `INGEST_API_KEY_MISSING` | `INGEST_API_KEY` diset, header `X-Ingest-Key` absen |
+| 401 | `INGEST_API_KEY_INVALID` | nilai `X-Ingest-Key` tidak cocok |
 | 413 | `PAYLOAD_TOO_LARGE` | body melebihi `TELEMETRY_MAX_BATCH_BYTES` |
 | 422 | `VALIDATION_ERROR` | envelope/field tidak valid (termasuk timestamp naive pada `/deployments`) |
 | 422 | `BATCH_TOO_LARGE` | jumlah item melebihi `TELEMETRY_BATCH_MAX` |
 | 422 | `ALL_ITEMS_REJECTED` | seluruh item batch invalid |
+| 422 | `TELEMETRY_INVALID_TIME_RANGE` | `from` lebih akhir dari `to` pada query log/metric |
 | 503 | `DATABASE_ERROR` | penulisan database gagal |
 | 503 | `NOT_READY` | readiness check database gagal |
 | 500 | `INTERNAL_ERROR` | error tak terduga (tanpa detail SQL/secret) |
@@ -258,8 +411,9 @@ Response:
 }
 ```
 
-`action` bernilai `created`, `updated`, `unchanged`, `not_triggered`, atau
-`insufficient_sample`. Endpoint idempotent: menjalankan ulang dengan data dan
+`action` bernilai `created`, `updated`, `unchanged`, `not_triggered`,
+`insufficient_sample`, atau `auto_resolved` (clear-window tanpa deteksi baru
+menutup incident `open`/`investigating` otomatis). Endpoint idempotent: menjalankan ulang dengan data dan
 window identik tidak membuat incident/evidence baru (`incidents_created=0`,
 `incidents_updated=0`, `action=unchanged`).
 
@@ -302,6 +456,23 @@ Detail incident + `evidence_count` + `fingerprint` (sha256 hex dari
 ```json
 {"error": {"code": "INCIDENT_NOT_FOUND", "message": "Incident not found", "request_id": "req_..."}}
 ```
+
+## `PATCH /api/v1/incidents/{id}/acknowledge` dan `PATCH /api/v1/incidents/{id}/resolve`
+
+Transisi lifecycle incident (body opsional, `application/json`):
+
+```json
+{"actor": "operator", "note": "sedang dicek oncall"}
+```
+
+| Endpoint | Transisi | Keadaan |
+| --- | --- | --- |
+| `PATCH .../acknowledge` | `open -> investigating` | `404 INCIDENT_NOT_FOUND`, `409` bila sudah `resolved`/`closed` |
+| `PATCH .../resolve` | `open`/`investigating -> resolved` | `404 INCIDENT_NOT_FOUND`, `409` bila sudah `resolved`/`closed` |
+
+Respons sukses: `200` dengan body `IncidentDetailOut` (status terbaru, termasuk
+`resolved_at` yang terisi pada resolve). Tanpa body, backend memakai default
+`{"actor": "operator", "note": null}`.
 
 ## Investigasi AI (T5)
 
@@ -480,6 +651,10 @@ python -m scripts.run_scenario db_pool_exhaustion --dry-run
 # hapus hanya telemetry run ini (butuh --base-time eksplisit)
 python -m scripts.run_scenario db_pool_exhaustion --cleanup \
   --base-time 2026-10-22T23:00:00Z
+
+# bila API memakai INGEST_API_KEY: key diambil dari environment secara
+# otomatis, atau berikan eksplisit
+python -m scripts.run_scenario db_pool_exhaustion --ingest-key "$INGEST_API_KEY"
 ```
 
 Di dalam Compose, arahkan ke service `api`:

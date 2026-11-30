@@ -67,6 +67,17 @@ class Incident(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    acknowledged_by: Mapped[str | None] = mapped_column(
+        String(200), nullable=True
+    )
+    acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    resolved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consecutive_clear_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0")
+    )
     # Detection metadata (T3): rule that raised the incident, how many times a
     # newer anomalous event was observed, and the newest anomaly timestamp.
     rule_id: Mapped[str] = mapped_column(

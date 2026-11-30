@@ -329,14 +329,14 @@ def test_repeated_run_creates_one_incident_and_identical_state(db) -> None:
         select(func.count()).select_from(IncidentEvidence)
     )
 
-    assert first.incidents_created == 1
+    assert first.incidents_created == 2
     assert first.incidents_updated == 0
     assert second.incidents_created == 0
     assert second.incidents_updated == 0
     assert result_for(second, detection.RULE_ERROR_RATE).action == "unchanged"
     assert state_after_first == state_after_second
     assert evidence_after_first == evidence_after_second
-    assert db.scalar(select(func.count()).select_from(Incident)) == 1
+    assert db.scalar(select(func.count()).select_from(Incident)) == 2
 
 
 def test_new_data_increments_occurrence_and_never_lowers_severity(

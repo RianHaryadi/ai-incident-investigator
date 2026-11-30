@@ -24,6 +24,10 @@ Examples::
     python -m scripts.run_scenario db_pool_exhaustion --dry-run
     python -m scripts.run_scenario db_pool_exhaustion --cleanup \\
         --base-time 2026-10-22T23:00:00Z
+
+When the API has ``INGEST_API_KEY`` configured, the runner sends the key as
+``X-Ingest-Key``: picked up from the environment automatically, or passed
+explicitly with ``--ingest-key``.
 """
 
 from __future__ import annotations
@@ -468,9 +472,10 @@ def _post_json(
     payload: dict[str, Any],
     *,
     expected_status: int = 200,
+    headers: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     try:
-        response = client.post(url, json=payload)
+        response = client.post(url, json=payload, headers=headers)
     except httpx.HTTPError as exc:
         raise ScenarioError(f"POST {url} failed: {exc}") from None
 
@@ -491,6 +496,7 @@ def _ingest_batch(
     envelope_key: str,
     items: Sequence[dict[str, Any]],
     batch_max: int,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     accepted = 0
     rejected = 0
@@ -499,7 +505,7 @@ def _ingest_batch(
 
     for start in range(0, len(items), batch_max):
         chunk = list(items[start : start + batch_max])
-        body, _ = _post_json(client, url, {envelope_key: chunk})
+        body, _ = _post_json(client, url, {envelope_key: chunk}, headers=headers)
         requests_made += 1
         accepted += int(body.get("accepted", 0))
         rejected += int(body.get("rejected", 0))
@@ -525,15 +531,20 @@ def ingest(
     *,
     api_url: str = DEFAULT_API_URL,
     batch_max: int = DEFAULT_BATCH_MAX,
+    ingest_key: str | None = None,
 ) -> dict[str, Any]:
     """Ingest generated payloads using an httpx-compatible client.
 
     ``client`` may be :class:`httpx.Client` or Starlette's ``TestClient``.
+    ``ingest_key`` is forwarded as the ``X-Ingest-Key`` header when the API
+    has ``INGEST_API_KEY`` configured; leave it ``None`` (default) for an
+    API that runs with ingest auth off.
     """
 
     if batch_max < 1:
         raise ScenarioError("batch_max must be positive")
 
+    headers = {"X-Ingest-Key": ingest_key} if ingest_key else None
     base = api_url.rstrip("/")
     log_summary = _ingest_batch(
         client,
@@ -541,6 +552,7 @@ def ingest(
         "events",
         generated.logs,
         batch_max,
+        headers=headers,
     )
     metric_summary = _ingest_batch(
         client,
@@ -548,6 +560,7 @@ def ingest(
         "points",
         generated.metrics,
         batch_max,
+        headers=headers,
     )
 
     deployment_summary: dict[str, Any] = {
@@ -562,6 +575,7 @@ def ingest(
             f"{base}/api/v1/deployments",
             deployment,
             expected_status=201,
+            headers=headers,
         )
         deployment_summary["accepted"] += 1
         deployment_summary["requests"] += 1
@@ -665,6 +679,18 @@ def _parse_base_time(value: str) -> datetime:
     return parsed.astimezone(timezone.utc).replace(microsecond=0)
 
 
+def resolve_ingest_key(explicit: str | None = None) -> str | None:
+    """Ingest credential for the optional ``X-Ingest-Key`` header.
+
+    Resolution order: ``--ingest-key`` argument, then the ``INGEST_API_KEY``
+    environment variable. Empty/unset means "no key" (the API default is
+    ingest auth off, so behaviour is unchanged either way).
+    """
+
+    value = (explicit or "").strip() or os.environ.get("INGEST_API_KEY", "").strip()
+    return value or None
+
+
 def _build_summary(
     generated: GeneratedTelemetry,
     *,
@@ -738,6 +764,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--report", default=None, help="write the JSON summary here")
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout")
+    parser.add_argument(
+        "--ingest-key",
+        default=None,
+        help=(
+            "value for the X-Ingest-Key header (default: env INGEST_API_KEY, "
+            "empty when unset)"
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -807,9 +841,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             summary = _build_summary(generated, ingest_summary=None, dry_run=True)
         else:
+            # Ingest auth is opt-in: when the API runs with INGEST_API_KEY the
+            # same key is picked up from the environment (or --ingest-key).
+            ingest_key = resolve_ingest_key(args.ingest_key)
             with httpx.Client(timeout=args.timeout) as client:
                 ingest_summary = ingest(
-                    client, generated, api_url=args.api_url
+                    client,
+                    generated,
+                    api_url=args.api_url,
+                    ingest_key=ingest_key,
                 )
             summary = _build_summary(
                 generated, ingest_summary=ingest_summary, dry_run=False

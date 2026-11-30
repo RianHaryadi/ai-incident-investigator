@@ -15,6 +15,8 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 
+import pytest
+
 from app.core.config import Settings, get_settings
 from app.models import (
     DeploymentEvent,
@@ -242,6 +244,14 @@ def add_evidence(
 
     db.commit()
     return evidence_ids
+
+
+@pytest.fixture(autouse=True)
+def _clear_ambient_ingest_key(monkeypatch):
+    """Scenario ingestion runs through ingest endpoints; keep them open."""
+
+    monkeypatch.setattr(get_settings(), "ingest_api_key", None)
+    yield
 
 
 def seed(db, **kwargs):
@@ -553,7 +563,15 @@ def test_default_provider_is_mock_and_api_key_never_persisted_or_logged(
     client, db, monkeypatch, caplog
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    assert Settings(_env_file=None).llm_provider == "mock"
+    # The provider default is a property of the Settings class, not of the
+    # ambient environment: a deployment that sets LLM_PROVIDER must not
+    # change what the *default* is. Clear the variable before asserting it.
+    original_provider = os.environ.pop("LLM_PROVIDER", None)
+    try:
+        assert Settings(_env_file=None).llm_provider == "mock"
+    finally:
+        if original_provider is not None:
+            os.environ["LLM_PROVIDER"] = original_provider
 
     secret = "sk-test-super-secret-do-not-store"
     original = os.environ.get("LLM_API_KEY")

@@ -1,5 +1,8 @@
 SHELL := /bin/bash
-COMPOSE := docker compose -f infra/docker-compose.yml
+# --env-file .env makes Compose interpolate ${...} from the repository
+# root .env. Without it Compose reads the project directory (infra/), so
+# API_PORT and friends silently fall back to their defaults.
+COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 WEB := apps/web
 
 .DEFAULT_GOAL := help
@@ -58,14 +61,17 @@ ps:
 test: test-api test-web
 
 test-api: env
-	$(COMPOSE) run --rm api pytest -q
+	$(COMPOSE) run --rm api python -m pytest -q
+
+scheduler: env
+	$(COMPOSE) --profile scheduler up --build scheduler
 
 test-api-file: env
 	@test -n "$(FILE)" || (echo "Usage: FILE=tests/test_health.py make test-api-file" && exit 1)
-	$(COMPOSE) run --rm api pytest $(FILE) -q
+	$(COMPOSE) run --rm api python -m pytest $(FILE) -q
 
 test-eval: env
-	$(COMPOSE) run --rm api pytest eval/tests -q
+	$(COMPOSE) run --rm api python -m pytest eval/tests -q
 
 eval: env
 	mkdir -p eval/results

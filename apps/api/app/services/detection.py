@@ -43,10 +43,14 @@ logger = get_logger(__name__)
 
 RULE_ERROR_RATE = "error_rate_spike"
 RULE_DB_POOL = "db_pool_exhaustion"
+RULE_LATENCY = "latency_spike"
+RULE_DEPLOY_REGRESSION = "deploy_regression"
 
 RULE_TITLES = {
     RULE_ERROR_RATE: "Elevated API error rate",
     RULE_DB_POOL: "Database connection pool exhaustion",
+    RULE_LATENCY: "Elevated API latency",
+    RULE_DEPLOY_REGRESSION: "Error spike after deployment",
 }
 
 _SEVERITY_ORDER = {
@@ -346,6 +350,216 @@ def _evaluate_db_pool(
     )
 
 
+def _evaluate_latency(
+    session: Session,
+    *,
+    service: Service,
+    start: datetime,
+    end: datetime,
+    window_seconds: int,
+    settings: Settings,
+) -> RuleEvaluation:
+    points = repository.metric_points(
+        session,
+        service_id=service.id,
+        metric_names=("http_request_duration_ms",),
+        start=start,
+        end=end,
+    )
+    samples = [point.value for point in points]
+    minimum = settings.detection_latency_min_samples
+    threshold = settings.detection_latency_p95_threshold_ms
+    latest = _max_time([point.recorded_at for point in points])
+
+    if len(samples) < minimum:
+        return RuleEvaluation(
+            rule_id=RULE_LATENCY,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: {len(samples)} latency samples"
+                f" in {window_seconds}s window (minimum {minimum})"
+            ),
+            severity=settings.detection_latency_severity,
+            started_at=None,
+            peak_at=latest,
+            latest_at=latest,
+        )
+
+    p95 = percentile_nearest_rank(samples, 0.95)
+    triggered = p95 > threshold
+    if triggered:
+        reason = (
+            f"latency p95 {p95:.0f}ms > threshold {threshold:.0f}ms"
+            f" over {len(samples)} samples in {window_seconds}s window"
+        )
+    else:
+        reason = (
+            f"latency p95 {p95:.0f}ms <= threshold {threshold:.0f}ms"
+            f" over {len(samples)} samples in {window_seconds}s window"
+        )
+    slowest = max(points, key=lambda point: point.value)
+    return RuleEvaluation(
+        rule_id=RULE_LATENCY,
+        triggered=triggered,
+        sufficient_sample=True,
+        reason=reason,
+        severity=settings.detection_latency_severity,
+        started_at=slowest.recorded_at if triggered else None,
+        peak_at=slowest.recorded_at,
+        latest_at=latest,
+    )
+
+
+def _evaluate_deploy_regression(
+    session: Session,
+    *,
+    service: Service,
+    start: datetime,
+    end: datetime,
+    window_seconds: int,
+    settings: Settings,
+) -> RuleEvaluation:
+    lookback = settings.detection_deploy_regression_window_seconds
+    if lookback <= 0:
+        return RuleEvaluation(
+            rule_id=RULE_DEPLOY_REGRESSION,
+            triggered=False,
+            sufficient_sample=False,
+            reason="deploy regression check disabled (window 0s)",
+            severity=settings.detection_deploy_regression_severity,
+            started_at=None,
+            peak_at=None,
+            latest_at=None,
+        )
+    earliest_deploy = end - timedelta(seconds=lookback)
+    deployments = repository.deployments_before(
+        session,
+        service_id=service.id,
+        environment=service.environment,
+        started_at=end,
+        earliest=earliest_deploy,
+        limit=1,
+    )
+    if not deployments:
+        return RuleEvaluation(
+            rule_id=RULE_DEPLOY_REGRESSION,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: no deployment in last {lookback}s"
+                f" (service {service.name}/{service.environment})"
+            ),
+            severity=settings.detection_deploy_regression_severity,
+            started_at=None,
+            peak_at=None,
+            latest_at=None,
+        )
+    deployment = deployments[0]
+    points = repository.metric_points(
+        session,
+        service_id=service.id,
+        metric_names=("http_requests_total",),
+        start=max(start, deployment.deployed_at),
+        end=end,
+    )
+    total_requests = sum(point.value for point in points)
+    error_requests = sum(
+        point.value
+        for point in points
+        if str(point.labels.get("status_class", "")).lower() == "5xx"
+    )
+    latest = _max_time([point.recorded_at for point in points])
+    minimum = settings.detection_error_rate_min_requests
+    threshold = settings.detection_deploy_regression_error_rate_threshold
+
+    if total_requests < minimum:
+        return RuleEvaluation(
+            rule_id=RULE_DEPLOY_REGRESSION,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: {_format_count(total_requests)} requests"
+                f" since deploy {deployment.version} (minimum {minimum})"
+            ),
+            severity=settings.detection_deploy_regression_severity,
+            started_at=None,
+            peak_at=latest,
+            latest_at=latest,
+        )
+    ratio = error_requests / total_requests
+    triggered = ratio > threshold
+    if triggered:
+        reason = (
+            f"error ratio {ratio:.4f} ({_format_count(error_requests)}/"
+            f"{_format_count(total_requests)} requests are 5xx) > threshold"
+            f" {threshold:.2f} since deploy {deployment.version}"
+        )
+    else:
+        reason = (
+            f"error ratio {ratio:.4f} since deploy {deployment.version} <="
+            f" threshold {threshold:.2f}"
+        )
+    return RuleEvaluation(
+        rule_id=RULE_DEPLOY_REGRESSION,
+        triggered=triggered,
+        sufficient_sample=True,
+        reason=reason,
+        severity=settings.detection_deploy_regression_severity,
+        started_at=deployment.deployed_at if triggered else None,
+        peak_at=latest,
+        latest_at=latest,
+    )
+
+
+def _maybe_auto_resolve(
+    session: Session,
+    *,
+    service: Service,
+    evaluation: RuleEvaluation,
+    settings: Settings,
+    pending_alerts: list[dict],
+) -> UUID | None:
+    """Resolve an active incident after N consecutive clear runs.
+
+    Returns the resolved incident id, else None.
+    """
+    threshold = settings.detection_auto_resolve_clears
+    if threshold <= 0:
+        return None
+    fingerprint = incident_fingerprint(
+        service.id, service.environment, evaluation.rule_id
+    )
+    incident = repository.active_incident_for_update(session, fingerprint)
+    if incident is None:
+        return None
+    incident.consecutive_clear_count = (incident.consecutive_clear_count or 0) + 1
+    if incident.consecutive_clear_count < threshold:
+        return None
+    now = datetime.now(timezone.utc)
+    incident.status = IncidentStatus.RESOLVED
+    incident.resolved_at = now
+    incident.resolved_by = "auto-resolve"
+    incident.resolution_note = (
+        f"auto-resolved after {threshold} consecutive clear "
+        f"detection runs ({evaluation.rule_id})"
+    )
+    incident.consecutive_clear_count = 0
+    resolved_id = incident.id
+    pending_alerts.append(
+        {
+            "event": "resolved",
+            "title": incident.title,
+            "severity": incident.severity.value,
+            "service": service.name,
+            "environment": service.environment,
+            "incident_id": incident.id,
+            "reason": incident.resolution_note or "auto-resolved",
+        }
+    )
+    return resolved_id
+
+
 def _persist_incident(
     session: Session,
     *,
@@ -388,6 +602,9 @@ def _persist_incident(
                 raise
 
     if not created:
+        if incident.consecutive_clear_count:
+            incident.consecutive_clear_count = 0
+            updated = True
         merged_severity = _max_severity(incident.severity, evaluation.severity)
         if merged_severity != incident.severity:
             incident.severity = merged_severity
@@ -423,7 +640,7 @@ def _persist_incident(
 def run_detection(
     session: Session, payload: DetectionRunRequest | None = None
 ) -> DetectionRunResponse:
-    """Evaluate both rules for every matching service and upsert incidents."""
+    """Evaluate all rules for every matching service and upsert incidents."""
 
     settings = get_settings()
     request = payload or DetectionRunRequest()
@@ -438,6 +655,7 @@ def run_detection(
     results: list[DetectionResultItem] = []
     created_count = 0
     updated_count = 0
+    pending_alerts: list[dict] = []
 
     for service in services:
         evaluations = (
@@ -457,6 +675,22 @@ def run_detection(
                 window_seconds=window_seconds,
                 settings=settings,
             ),
+            _evaluate_latency(
+                session,
+                service=service,
+                start=window_start,
+                end=window_end,
+                window_seconds=window_seconds,
+                settings=settings,
+            ),
+            _evaluate_deploy_regression(
+                session,
+                service=service,
+                start=window_start,
+                end=window_end,
+                window_seconds=window_seconds,
+                settings=settings,
+            ),
         )
         for evaluation in evaluations:
             action: str
@@ -467,6 +701,17 @@ def run_detection(
                     if not evaluation.sufficient_sample
                     else "not_triggered"
                 )
+                if evaluation.sufficient_sample:
+                    resolved_id = _maybe_auto_resolve(
+                        session,
+                        service=service,
+                        evaluation=evaluation,
+                        settings=settings,
+                        pending_alerts=pending_alerts,
+                    )
+                    if resolved_id is not None:
+                        action = "auto_resolved"
+                        incident_id = resolved_id
             else:
                 incident, action = _persist_incident(
                     session,
@@ -479,6 +724,19 @@ def run_detection(
                 incident_id = incident.id
                 if action == "created":
                     created_count += 1
+                    pending_alerts.append(
+                        {
+                            "event": "created",
+                            "title": RULE_TITLES.get(
+                                evaluation.rule_id, evaluation.rule_id
+                            ),
+                            "severity": evaluation.severity.value,
+                            "service": service.name,
+                            "environment": service.environment,
+                            "incident_id": incident.id,
+                            "reason": evaluation.reason,
+                        }
+                    )
                 elif action == "updated":
                     updated_count += 1
 
@@ -502,6 +760,26 @@ def run_detection(
         raise ApiError(
             "DATABASE_ERROR", "Could not persist detection results", status_code=503
         ) from None
+
+    for alert in pending_alerts:
+        try:
+            from app.services import alerting as alerting_service
+
+            event = alert.pop("event", "created")
+            if event == "resolved":
+                alerting_service.notify_incident_resolved(
+                    settings,
+                    title=alert["title"],
+                    severity=alert["severity"],
+                    service=alert["service"],
+                    environment=alert["environment"],
+                    incident_id=alert["incident_id"],
+                    resolved_by="auto-resolve",
+                )
+            else:
+                alerting_service.notify_incident_created(settings, **alert)
+        except Exception:
+            logger.warning("Incident alert hook failed", exc_info=True)
 
     return DetectionRunResponse(
         evaluated_services=len(services),

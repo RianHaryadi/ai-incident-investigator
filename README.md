@@ -49,6 +49,7 @@ API: <http://localhost:8000> · docs: <http://localhost:8000/docs>. Bila port
 API_PORT=8010 docker compose -f infra/docker-compose.yml up --build
 # API: http://localhost:8010
 # Dashboard dev: VITE_PROXY_API_URL=http://localhost:8010 npm run dev
+# (default proxy dashboard sudah :8000; override ini hanya bila API di :8010)
 ```
 
 Ganti `8000` dengan `8010` pada contoh `curl` di bawah bila memakai override
@@ -62,18 +63,36 @@ curl -s http://localhost:8000/health/ready  # 200 jika DB siap, 503 jika tidak
 ### Dashboard web
 
 Web adalah Vite + React + TypeScript. Pada development, Vite mem-proxy `/api`
-ke `http://localhost:8010` secara default (lihat `apps/web/vite.config.ts`) —
-port yang dipakai demo lokal repo ini. Bila API berjalan di port lain (misalnya
-`:8000` dari `.env.example`), set `VITE_PROXY_API_URL`:
+ke `http://localhost:8000` secara default (lihat `apps/web/vite.config.ts`),
+sesuai `API_PORT` di `.env.example`. Bila API berjalan di port lain (misalnya
+`:8010` untuk demo lama), set `VITE_PROXY_API_URL`:
 
 ```bash
 cd apps/web
 npm ci
-npm run dev          # http://localhost:5173, default proxy ke API :8010
-# atau: VITE_PROXY_API_URL=http://localhost:8000 npm run dev
+npm run dev          # http://localhost:5173, default proxy ke API :8000
+# atau: VITE_PROXY_API_URL=http://localhost:8010 npm run dev
 npm run build        # tsc --noEmit + vite build
 npm test -- --run    # Vitest satu kali
 ```
+
+Untuk image produksi, `infra/docker/web.Dockerfile` menyalin
+`infra/docker/nginx.conf` yang mem-proxy `/api/` ke `http://api:8000` dan
+menyediakan SPA fallback. Service `web` sudah terdaftar di
+`infra/docker-compose.yml` dan publish ke `${WEB_PORT:-8012}`:
+
+```bash
+API_PORT=8011 WEB_PORT=8012 \
+  docker compose -f infra/docker-compose.yml up -d --build web
+# dashboard: http://localhost:8012/incidents
+```
+
+Catatan: `LLM_*`, `ALERT_*`, dan `INGEST_API_KEY` sengaja **tidak** diulang
+di blok `environment:` service `api`. Compose meng-interpolasi `${...}` dari
+direktori project (`infra/`), bukan `.env` di root repo, sehingga entri
+eksplisit akan menimpa nilai `env_file` dengan default - diam-diam memaksa
+provider LLM kembali ke `mock` atau mematikan alerting. Semuanya masuk lewat
+`env_file: ../.env`.
 
 Halaman: `/incidents` (filter status/severity, pagination, loading/empty/error)
 dan `/incidents/:id` (evidence, tombol Investigate, report inline; polling hanya
@@ -114,6 +133,63 @@ Item invalid tidak menggagalkan seluruh batch: response menyebutkan
 (batch 500, body 1 MiB, message 8 KiB), dan daftar kode error ada di
 [docs/api.md](docs/api.md).
 
+**Auth ingest (opsional, default mati).** Selama `INGEST_API_KEY` kosong/tidak
+diset, endpoint ingest tetap menerima request tanpa credential (perilaku lama).
+Bila key diset, tiga endpoint ingest wajib mengirim header `X-Ingest-Key`:
+
+```bash
+curl -s -X POST http://localhost:8000/api/v1/telemetry/logs \
+  -H 'Content-Type: application/json' \
+  -H "X-Ingest-Key: $INGEST_API_KEY" \
+  -d '{"events":[...]}'
+# tanpa/salah key -> 401 {"error":{"code":"INGEST_API_KEY_MISSING"|
+#                                 "INGEST_API_KEY_INVALID", ...}}
+```
+
+Dari aplikasi kamu, kirim log/metric lewat **single-file snippet** (bukan
+package installable): salin `packages/investigator-client-py/investigator_client.py`
+atau `packages/investigator-client-ts/investigator.ts` ke aplikasi kamu. Keduanya
+membaca `INGEST_API_KEY` dari environment, jadi ikut bekerja saat key dinyalakan.
+
+```python
+# packages/investigator-client-py
+from investigator_client import InvestigatorClient
+
+client = InvestigatorClient.from_env()  # INVESTIGATOR_API_URL, INGEST_API_KEY
+client.log_error("checkout-api", "demo", "Database connection timeout")
+client.metric("checkout-api", "demo", "db_pool_used", 10, unit="connections")
+client.deployment("checkout-api", "demo", "1.4.2")
+```
+
+```ts
+// packages/investigator-client-ts (route handler / middleware Next.js)
+import { reportError, reportLatency, reportDeployment } from "./investigator";
+
+await reportError(err);                 // error -> POST /api/v1/telemetry/logs
+await reportLatency(route, ms, "5xx");  //      -> POST /api/v1/telemetry/metrics
+await reportDeployment("1.4.2");        //      -> POST /api/v1/deployments
+```
+
+Client bersifat best-effort (tidak pernah melempar error ke aplikasi) dan
+tidak memuat secret di bundle frontend.
+
+### Analytics log/metric (query read-only)
+
+```bash
+# log: filter service/environment/severity/trace/time range, terbaru dulu
+curl -s 'http://localhost:8000/api/v1/telemetry/logs?service_name=checkout-api&environment=demo&severity=error&from=2026-10-23T01:00:00Z&to=2026-10-23T02:00:00Z&limit=50&offset=0'
+
+# metric: filter nama metrik + window (p95/rate dihitung sendiri dari sini)
+curl -s 'http://localhost:8000/api/v1/telemetry/metrics?metric_name=http_request_duration_ms&from=2026-10-23T01:00:00Z&limit=100'
+```
+
+Response selalu `{items, total, limit, offset}` dengan urutan deterministik
+(`occurred_at`/`recorded_at` DESC lalu `id` DESC) supaya pagination stabil;
+`limit` 1–100 (default 50), `offset` ≥ 0. **Batasan:** ini analitik insiden
+(filter + range + halaman), **bukan** full-log-analytics — tidak ada
+full-text search, parser, group-by, atau agregasi server-side; repo ini fokus
+pada deteksi/incident, bukan menggantikan backend log kamu.
+
 ### Detection dan incident
 
 ```bash
@@ -136,6 +212,68 @@ mengirim event id, jadi menjalankan ulang runner akan menambah telemetry baru;
 detection tetap mempertahankan satu incident aktif per fingerprint
 (`service + environment + rule`) dan tidak menggandakan evidence untuk source
 row yang sama. Threshold `DETECTION_*` berasal dari environment.
+
+### Laporan ke Telegram/webhook
+
+Supaya laporan langsung sampai ke kamu, isi konfigurasi alert di root `.env`
+(Compose membacanya lewat `env_file`), lalu restart API:
+
+```bash
+ALERT_TELEGRAM_BOT_TOKEN=<token dari @BotFather>
+ALERT_TELEGRAM_CHAT_ID=<chat/group id>
+ALERT_WEBHOOK_URL=https://example.com/hooks/investigator
+ALERT_TIMEOUT_SECONDS=5
+```
+
+Saat incident dibuat/diselesaikan dan saat investigation selesai, backend
+mengirim pesan (Telegram + payload JSON webhook) **best-effort**: kegagalan
+kirim hanya menghasilkan log warning, tidak pernah menggagalkan detection,
+investigasi, maupun ingest. Kosongkan ketiga nilai untuk mematikan. Jangan
+taruh token nyata di repo/screenshot — `.env` sudah di-gitignore.
+
+### Integrasi aplikasi live (relay)
+
+Aplikasi live tidak memanggil API ingest secara langsung per event. Pola yang
+dipakai: aplikasi menulis JSONL, relay men-tail file itu lalu mengirim batch
+ke ingest API. Aplikasi tidak pernah gagal atau melambat karena
+observability.
+
+`scripts/log_forwarder.py` (image `ai-incident-investigator-api`) mendukung dua
+format input, dipilih per file lewat `kind:path`:
+
+- `nginx:<path>` - access log nginx dengan `log_format` `investigator_json`.
+  Diterjemahkan jadi dua metrik: `http_requests_total` (satu increment per
+  request) dan `http_request_duration_ms` (satu sample per request).
+- `event:<path>` - JSONL dari aplikasi. `{"type":"log",...}` jadi log event,
+  `{"type":"metric",...}` jadi metric point. Key lain jadi `attributes`.
+
+```bash
+docker run -d --name investigator-relay \
+  --network investigator \
+  -e INVESTIGATOR_API_URL=http://investigator-api:8000 \
+  -e INVESTIGATOR_SERVICE=growvia \
+  -e INVESTIGATOR_ENV=prod \
+  -e INVESTIGATOR_INGEST_KEY=<key yang sama dengan INGEST_API_KEY> \
+  -e FORWARDER_FILES=nginx:/var/log/nginx/access.log,event:/app/logs/events.jsonl \
+  -v /var/log/nginx:/var/log/nginx:ro \
+  ai-incident-investigator-api python -m scripts.log_forwarder
+```
+
+Normalisasi route dilakukan di relay: UUID dan segmen numerik panjang jadi
+:id`, supaya cardinality label tidak meledak.
+
+### Auto-investigate (tanpa klik)
+
+Dengan `INVESTIGATION_AUTO_TRIGGER=true`, setiap incident yang **baru
+dibuat** langsung mendapat investigation queued - operator tidak perlu
+menekan tombol Investigate. Update atas incident yang sudah ada tidak
+di-investigate ulang (supaya scheduler tidak memicu LLM tiap 5 menit).
+
+```bash
+INVESTIGATION_AUTO_TRIGGER=true
+```
+
+Default `false` karena setiap investigation adalah satu panggilan LLM.
 
 ### Scenario demo `db_pool_exhaustion`
 
@@ -162,8 +300,10 @@ jalankan cleanup dengan `--base-time` yang sama sebelum ingest ulang.
 Window = `[base_time - duration, base_time]`; `run_id` deterministik dari
 scenario + seed + base_time. Semua item berada di window dan ground truth
 (`scenarios/db_pool_exhaustion.yaml`) tidak pernah masuk ke payload. Flag
-lengkap (`--dry-run`, `--report`, `--duration-seconds`, `--timeout`) dan contoh
-output ada di [docs/api.md](docs/api.md).
+lengkap (`--dry-run`, `--report`, `--duration-seconds`, `--timeout`,
+`--ingest-key`) dan contoh output ada di [docs/api.md](docs/api.md). Bila API
+memakai `INGEST_API_KEY`, runner mengirimkannya sebagai `X-Ingest-Key`
+otomatis dari environment.
 
 ### Investigasi AI (evidence-grounded)
 
@@ -174,7 +314,9 @@ memvalidasi schema **dan seluruh evidence reference** sebelum menyimpan
 hipotesis. Provider gagal tidak menghapus incident.
 
 ```bash
-# queue investigasi (202) -> worker latar transisi queued/running/completed|failed
+# queue investigasi (202) -> FastAPI BackgroundTasks in-process transisi
+# queued/running/completed|failed. MVP limitation: jika proses API restart saat
+# investigasi berjalan, status bisa stuck; belum ada durable queue/worker.
 curl -s -X POST http://localhost:8000/api/v1/incidents/<incident-id>/investigations
 
 # riwayat (terbaru dulu) dan detail
@@ -316,6 +458,8 @@ docs/metric-taxonomy.md   # nama metrik dibekukan untuk T3/T4
 
 - Error API selalu berbentuk
   `{"error": {"code", "message", "request_id"}}`.
+- Autentikasi ingest bersifat opsional: `X-Ingest-Key` hanya diwajibkan bila
+  `INGEST_API_KEY` diset; default mati = perilaku lama tanpa auth.
 - `/health/live` tidak menyentuh database.
 - Endpoint domain berada di `/api/v1`; health di root.
 - Nama/unit/label metrik dibekukan di [docs/metric-taxonomy.md](docs/metric-taxonomy.md).

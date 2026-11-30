@@ -83,12 +83,34 @@ def truncate_all_tables() -> None:
 @pytest.fixture(scope="session", autouse=True)
 def migrated_database() -> Iterator[None]:
     """Create the schema from an empty database via Alembic."""
-
     _require_postgres()
     reset_schema()
     command.upgrade(alembic_config(), "head")
     yield
     dispose_engine()
+
+
+@pytest.fixture(autouse=True)
+def _auth_off_for_suite(monkeypatch) -> Iterator[None]:
+    """Disable the ambient auth credentials for every test.
+
+    The suite owns the auth contract: ``test_ingest_auth`` and
+    ``test_operator_auth`` flip the settings on/off per test through
+    ``monkeypatch``. Without this guard a developer's real ``.env`` (which
+    may carry ``INGEST_API_KEY``) would make every legacy test fail with
+    401 - the tests were written for the open, local behaviour.
+
+    The override is applied per test, not per session: ``monkeypatch``
+    restores the previous value when a test ends, and a session-scoped
+    override would be undone by the auth test files (they restore the
+    ambient key, which is set).
+    """
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "ingest_api_key", None)
+    monkeypatch.setattr(settings, "operator_api_key", None)
+    monkeypatch.setattr(settings, "app_env", "local")
+    yield
 
 
 @pytest.fixture(autouse=True)

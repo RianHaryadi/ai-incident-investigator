@@ -367,4 +367,139 @@ describe("IncidentDetailPage", () => {
     expect(fetchMock.mock.calls.length).toBe(callsBeforeUnmount);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("does not show a human-review verdict while the report is running", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url === `/api/v1/incidents/${INCIDENT_ID}`) {
+        return Promise.resolve(jsonResponse(INCIDENT));
+      }
+      if (url === `/api/v1/incidents/${INCIDENT_ID}/investigations`) {
+        return Promise.resolve(
+          jsonResponse({ items: [RUNNING_INVESTIGATION], total: 1 }),
+        );
+      }
+      if (url === `/api/v1/investigations/${INVESTIGATION_ID}`) {
+        return Promise.resolve(jsonResponse(RUNNING_REPORT));
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "View report" }));
+
+    expect(await screen.findByText(/still running/)).toBeInTheDocument();
+    expect(screen.queryByText("No human review required")).not.toBeInTheDocument();
+    expect(screen.queryByText("Human review required")).not.toBeInTheDocument();
+  });
+
+  it("acknowledges an incident and updates its status badge", async () => {
+    const acknowledged = { ...INCIDENT, status: "investigating" as const };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === `/api/v1/incidents/${INCIDENT_ID}`) {
+        return Promise.resolve(jsonResponse(INCIDENT));
+      }
+      if (url === `/api/v1/incidents/${INCIDENT_ID}/investigations`) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0 }));
+      }
+      if (
+        url === `/api/v1/incidents/${INCIDENT_ID}/acknowledge` &&
+        init?.method === "PATCH"
+      ) {
+        return Promise.resolve(jsonResponse(acknowledged));
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+
+    renderDetail();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Acknowledge" }),
+    );
+
+    expect(
+      await screen.findByText("Acknowledged — status investigating."),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/incidents/${INCIDENT_ID}/acknowledge`,
+      expect.objectContaining({ method: "PATCH" }),
+    );
+    expect(
+      within(screen.getByRole("banner") ?? document.body).queryByText("open"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Acknowledge" })).toBeNull();
+  });
+
+  it("resolves an incident and updates its status badge", async () => {
+    const resolved = {
+      ...INCIDENT,
+      status: "resolved" as const,
+      resolved_at: "2026-10-22T23:10:00Z",
+    };
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === `/api/v1/incidents/${INCIDENT_ID}`) {
+        return Promise.resolve(jsonResponse(INCIDENT));
+      }
+      if (url === `/api/v1/incidents/${INCIDENT_ID}/investigations`) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0 }));
+      }
+      if (
+        url === `/api/v1/incidents/${INCIDENT_ID}/resolve` &&
+        init?.method === "PATCH"
+      ) {
+        return Promise.resolve(jsonResponse(resolved));
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
+
+    expect(
+      await screen.findByText(`Resolved ${INCIDENT_ID.slice(0, 8)}.`),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/incidents/${INCIDENT_ID}/resolve`,
+      expect.objectContaining({ method: "PATCH" }),
+    );
+    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+
+  it("shows a resolve error to the user when the API rejects", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url === `/api/v1/incidents/${INCIDENT_ID}`) {
+        return Promise.resolve(jsonResponse(INCIDENT));
+      }
+      if (url === `/api/v1/incidents/${INCIDENT_ID}/investigations`) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0 }));
+      }
+      if (
+        url === `/api/v1/incidents/${INCIDENT_ID}/resolve` &&
+        init?.method === "PATCH"
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              error: {
+                code: "CONFLICT",
+                message: "Incident already resolved",
+                request_id: "req-1",
+              },
+            },
+            409,
+          ),
+        );
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
+
+    expect(
+      await screen.findByText("CONFLICT: Incident already resolved"),
+    ).toBeInTheDocument();
+  });
 });

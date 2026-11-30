@@ -42,3 +42,12 @@ class IncidentListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class IncidentActionIn(BaseModel):
+    """Actor + optional note for acknowledge/resolve. No auth yet."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    actor: str = "operator"
+    note: str | None = None

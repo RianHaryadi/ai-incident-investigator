@@ -2,11 +2,10 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// Local demo uses host port 8010 because port 8000 is often taken by another
-// project on this machine. Override VITE_PROXY_API_URL when the API runs on a
-// different port (for example the Compose default API_PORT=8000).
+// Default matches the Compose API_PORT (8000). Override VITE_PROXY_API_URL
+// when the API runs on another port (for example 8010).
 const apiProxyTarget =
-  process.env.VITE_PROXY_API_URL ?? "http://localhost:8010";
+  process.env.VITE_PROXY_API_URL ?? "http://localhost:8000";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],

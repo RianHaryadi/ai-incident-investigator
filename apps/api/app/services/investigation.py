@@ -145,7 +145,12 @@ def _relevance_score(
 
     reason = (relevance_reason or "").lower()
     if evidence_type is EvidenceType.METRIC:
-        if "ratio" in reason or "5xx" in reason or "latency" in reason:
+        if (
+            "ratio" in reason
+            or "5xx" in reason
+            or "latency" in reason
+            or "slowest" in reason
+        ):
             return 3
         return 2
     if evidence_type is EvidenceType.LOG:
@@ -572,6 +577,31 @@ def _fail(
         logger.exception("Failed to record investigation failure")
 
 
+def _notify_investigation_done(
+    settings: Settings,
+    *,
+    incident: Incident,
+    service: Service,
+    investigation_id: UUID,
+    status: str,
+    conclusion: str | None,
+) -> None:
+    try:
+        from app.services import alerting as alerting_service
+
+        alerting_service.notify_investigation_done(
+            settings,
+            title=incident.title,
+            service=service.name,
+            environment=service.environment,
+            investigation_id=investigation_id,
+            status=status,
+            conclusion=conclusion,
+        )
+    except Exception:
+        logger.warning("Investigation alert hook failed", exc_info=True)
+
+
 def execute_investigation(investigation_id: UUID) -> None:
     """Background entry point. Always uses a new session, never the request one."""
 
@@ -606,6 +636,14 @@ def execute_investigation(investigation_id: UUID) -> None:
             output = _validate_output(result.content, request.evidence_ids)
             _persist_success(session, investigation, output, result, latency_ms)
             session.commit()
+            _notify_investigation_done(
+                settings,
+                incident=incident,
+                service=service,
+                investigation_id=investigation.id,
+                status="completed",
+                conclusion=output.conclusion.value,
+            )
         except ProviderError as exc:
             logger.warning(
                 "Investigation provider failed investigation_id=%s code=%s",
@@ -617,6 +655,14 @@ def execute_investigation(investigation_id: UUID) -> None:
                 investigation_id,
                 error_code=exc.code,
                 latency_ms=latency_ms,
+            )
+            _notify_investigation_done(
+                settings,
+                incident=incident,
+                service=service,
+                investigation_id=investigation.id,
+                status="failed",
+                conclusion=None,
             )
         except InvestigationOutputError as exc:
             logger.warning(
@@ -630,6 +676,14 @@ def execute_investigation(investigation_id: UUID) -> None:
                 error_code=exc.code,
                 latency_ms=latency_ms,
             )
+            _notify_investigation_done(
+                settings,
+                incident=incident,
+                service=service,
+                investigation_id=investigation.id,
+                status="failed",
+                conclusion=None,
+            )
         except Exception:
             logger.exception(
                 "Unexpected investigation failure investigation_id=%s",
@@ -640,6 +694,14 @@ def execute_investigation(investigation_id: UUID) -> None:
                 investigation_id,
                 error_code="INVESTIGATION_ERROR",
                 latency_ms=latency_ms,
+            )
+            _notify_investigation_done(
+                settings,
+                incident=incident,
+                service=service,
+                investigation_id=investigation.id,
+                status="failed",
+                conclusion=None,
             )
     finally:
         session.close()

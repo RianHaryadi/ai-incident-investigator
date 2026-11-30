@@ -93,9 +93,24 @@ seluruh validasi.
 - **Mitigasi:** batas batch 500 item, body 1 MiB, message 8 KiB, attributes
   16 KiB; item invalid ditolak per-item tanpa menggagalkan batch; detection
   idempotent per fingerprint/window; investigation aktif dibatasi partial unique
-  index (`409 INVESTIGATION_IN_PROGRESS`).
-- **Residual risk:** belum ada rate limit/quotas per klien. Scenario runner
-  hanya script lokal, bukan endpoint HTTP khusus.
+  index (`409 INVESTIGATION_IN_PROGRESS`); ingest opsional dikunci dengan
+  header `X-Ingest-Key` saat `INGEST_API_KEY` diset (default mati, perbandingan
+  constant-time, key tidak pernah di-log/di-echo) — menutup pembuatan telemetry
+  palsu oleh klien liar tanpa mengubah perilaku lama.
+- **Residual risk:** belum ada rate limit/quotas per klien; endpoint baca
+  (`GET ...`) tetap tanpa auth. Scenario runner hanya script lokal, bukan
+  endpoint HTTP khusus.
+
+### Autentikasi mutasi & ingest fail-closed
+
+- Empat endpoint mutasi (`POST /detection/run`, `PATCH acknowledge/resolve`,
+  `POST investigations`) memerlukan `X-Operator-Key`, kredensial terpisah dari
+  ingest. Perbandingan constant-time, key tidak di-log/di-echo. Actor audit
+  diambil dari `OPERATOR_ACTOR`, bukan dari body (`actor` deprecated/ignored).
+- `APP_ENV != local` menolak request saat `OPERATOR_API_KEY` atau
+  `INGEST_API_KEY` kosong (`503`); `local` mempertahankan perilaku lama.
+- **Residual risk:** WEB UI belum mengirim `X-Operator-Key`; jangan ekspos
+  `API_PORT` sebelum UI/client diperbarui atau reverse proxy menambah auth.
 
 ### T6. SQL injection
 

@@ -15,6 +15,7 @@ DetectionAction = Literal[
     "unchanged",
     "not_triggered",
     "insufficient_sample",
+    "auto_resolved",
 ]
 
 

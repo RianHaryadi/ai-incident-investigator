@@ -50,6 +50,11 @@ class OpenAICompatibleProvider(InvestigationProvider):
         payload = {
             "model": self.model,
             "temperature": 0,
+            "max_tokens": 4096,
+            # Some OpenAI-compatible gateways (e.g. 9router) stream by
+            # default and answer with SSE frames. The adapter parses a single
+            # JSON document, so streaming must be turned off explicitly.
+            "stream": False,
             "messages": [
                 {"role": "system", "content": request.system_prompt},
                 {"role": "user", "content": request.user_prompt},

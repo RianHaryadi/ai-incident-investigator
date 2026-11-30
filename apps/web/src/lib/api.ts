@@ -22,8 +22,8 @@ export type InvestigationStatus =
 
 /**
  * Base URL for API calls. Empty by default so the browser talks to the same
- * origin: the Vite dev server proxies `/api`, and nginx does the same in the
- * production web image.
+ * origin: the Vite dev server proxies `/api`, and the production web image
+ * ships an nginx config that proxies `/api/` to the `api` service.
  */
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(
   /\/+$/,
@@ -80,7 +80,7 @@ export function isAbortError(error: unknown): boolean {
 }
 
 type RequestOptions = {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PATCH";
   body?: unknown;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -194,6 +194,31 @@ export function getIncident(
 
 export function listServices(signal?: AbortSignal): Promise<ServiceOut[]> {
   return request<ServiceOut[]>("/api/v1/services", { signal });
+}
+
+export function acknowledgeIncident(
+  incidentId: string,
+  signal?: AbortSignal,
+): Promise<IncidentDetailOut> {
+  return request<IncidentDetailOut>(
+    `/api/v1/incidents/${encodeURIComponent(incidentId)}/acknowledge`,
+    { method: "PATCH", signal },
+  );
+}
+
+export function resolveIncident(
+  incidentId: string,
+  note?: string,
+  signal?: AbortSignal,
+): Promise<IncidentDetailOut> {
+  return request<IncidentDetailOut>(
+    `/api/v1/incidents/${encodeURIComponent(incidentId)}/resolve`,
+    {
+      method: "PATCH",
+      signal,
+      body: { actor: "web", note: note ?? null },
+    },
+  );
 }
 
 export function startInvestigation(

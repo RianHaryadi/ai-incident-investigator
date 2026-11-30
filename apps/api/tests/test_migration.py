@@ -33,7 +33,7 @@ def test_migration_created_full_schema_from_empty_database(migrated_database: No
 
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-    assert revision == "0003_investigation_runs"
+    assert revision == "0004_incident_lifecycle"
 
 
 def test_migration_indexes_and_constraints_exist(migrated_database: None) -> None:
@@ -67,6 +67,11 @@ def test_migration_indexes_and_constraints_exist(migrated_database: None) -> Non
         "rule_id",
         "occurrence_count",
         "last_detected_at",
+        "acknowledged_by",
+        "acknowledged_at",
+        "resolved_by",
+        "resolution_note",
+        "consecutive_clear_count",
     } <= {column["name"] for column in inspector.get_columns("incidents")}
     assert "ix_deployment_events_service_deployed_at" in indexes["deployment_events"]
     assert "ix_incident_evidence_incident_id" in indexes["incident_evidence"]

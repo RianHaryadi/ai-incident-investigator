@@ -27,18 +27,97 @@ services:
       dockerfile: infra/docker/api.Dockerfile
     env_file:
       - ../.env
+    # ALERT_* and INGEST_API_KEY are intentionally NOT repeated under
+    # `environment:`: compose interpolates ${...} from the project directory
+    # (infra/), not the repository root .env, so an explicit entry would
+    # overwrite the env_file value with an empty string (silently disabling
+    # alerting, and silently turning ingest auth OFF when a key is set).
+    # Both reach the container through env_file: ../.env — set them there.
+    # LLM_* must NOT be repeated under `environment:`: compose interpolates
+    # ${...} from the project directory (infra/), not the repository root .env,
+    # so an explicit entry would override the env_file value with the default
+    # (silently pinning the provider to `mock` and ignoring the real key).
+    # Same reasoning as ALERT_* / INGEST_API_KEY above. They reach the
+    # container through env_file: ../.env only.
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://incident:devpassword@db:5432/incident_db}
-      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-      LLM_MODEL: ${LLM_MODEL:-mock-model}
-      LLM_MOCK_MODE: ${LLM_MOCK_MODE:-valid}
-      LLM_API_KEY: ${LLM_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "${API_PORT:-8000}:8000"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    networks:
+      default:
+      investigator:
+        aliases:
+          # Other stacks reach the API as http://investigator-api:8000
+          - investigator-api
+      # Local LLM gateway (9router) - see LLM_BASE_URL in .env.
+      9r-local:
+
+  # Dashboard web (React SPA). Serves the built frontend and proxies /api/
+  # to the backend, so the browser only ever talks to one origin.
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+    depends_on:
+      api:
+        condition: service_started
+    ports:
+      - "${WEB_PORT:-8012}:80"
+    networks:
+      default:
+      investigator:
+
+  # Local alert collector: receives the investigator webhooks so alerts can
+  # be verified without a Telegram chat. Local use only.
+  alert-collector:
+    image: ai-incident-investigator-api
+    container_name: ai-incident-investigator-alert-collector
+    restart: unless-stopped
+    command: ["python", "-m", "scripts.alert_collector", "--port", "8099", "--out", "/tmp/alerts.jsonl"]
+    ports:
+      - "${ALERT_PORT:-8013}:8099"
+    networks:
+      default:
+      investigator:
+
+  scheduler:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+    env_file:
+      - ../.env
+    environment:
+      SCHEDULER_API_URL: http://api:8000
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-300}
+      SCHEDULER_WINDOW_SECONDS: ${SCHEDULER_WINDOW_SECONDS:-300}
+    depends_on:
+      api:
+        condition: service_started
+    profiles:
+      - scheduler
+    command: ["python", "-m", "scripts.run_scheduler"]
+    networks:
+      default:
+      investigator:
+        aliases:
+          # Other stacks reach the API as http://investigator-api:8000
+          - investigator-api
+      # Local LLM gateway (9router) - see LLM_BASE_URL in .env.
+      9r-local:
 
 volumes:
   postgres_data:
+
+networks:
+  # Shared with the app stacks that forward telemetry here (e.g. growvia-dev).
+  # External: created by `docker network create investigator` once.
+  investigator:
+    name: investigator
+    external: true
+  # Local LLM gateway network (9router). External: created by the 9router stack.
+  9r-local:
+    external: true

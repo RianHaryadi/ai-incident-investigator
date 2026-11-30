@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/incidents/{incident_id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Acknowledge an incident (open -> investigating) */
+        patch: operations["acknowledge_incident_detail_api_v1_incidents__incident_id__acknowledge_patch"];
+        trace?: never;
+    };
     "/api/v1/incidents/{incident_id}/investigations": {
         parameters: {
             query?: never;
@@ -88,6 +105,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/incidents/{incident_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Resolve an incident with an optional note */
+        patch: operations["resolve_incident_detail_api_v1_incidents__incident_id__resolve_patch"];
         trace?: never;
     };
     "/api/v1/investigations/{investigation_id}": {
@@ -131,7 +165,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Query stored log events (read-only analytics)
+         * @description Filter stored log events by service, environment, severity, trace id and time range. Ordered by `occurred_at` descending then `id` descending for stable pagination. No free-text search: this is incident analytics, not a log index.
+         */
+        get: operations["get_logs_api_v1_telemetry_logs_get"];
         put?: never;
         /** Ingest a batch of application log events */
         post: operations["post_logs_api_v1_telemetry_logs_post"];
@@ -148,7 +186,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Query stored metric points (read-only analytics)
+         * @description Filter stored metric points by service, environment, metric name and time range. Ordered by `recorded_at` descending then `id` descending for stable pagination. Aggregations (rate, p95) are intentionally left to the caller.
+         */
+        get: operations["get_metrics_api_v1_telemetry_metrics_get"];
         put?: never;
         /** Ingest a batch of metric points */
         post: operations["post_metrics_api_v1_telemetry_metrics_post"];
@@ -246,7 +288,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "created" | "updated" | "unchanged" | "not_triggered" | "insufficient_sample";
+            action: "created" | "updated" | "unchanged" | "not_triggered" | "insufficient_sample" | "auto_resolved";
             /** Environment */
             environment: string;
             /** Incident Id */
@@ -334,11 +376,30 @@ export interface components {
              */
             database: "ok";
             /**
+             * Migrations
+             * @default current
+             * @constant
+             */
+            migrations: "current";
+            /**
              * Status
              * @default ready
              * @constant
              */
             status: "ready";
+        };
+        /**
+         * IncidentActionIn
+         * @description Actor + optional note for acknowledge/resolve. No auth yet.
+         */
+        IncidentActionIn: {
+            /**
+             * Actor
+             * @default operator
+             */
+            actor: string;
+            /** Note */
+            note?: string | null;
         };
         /** IncidentDetailOut */
         IncidentDetailOut: {
@@ -615,6 +676,35 @@ export interface components {
          */
         InvestigationStatus: "queued" | "running" | "completed" | "failed";
         /**
+         * LogEventOut
+         * @description Read-only analytics view of one stored log event.
+         */
+        LogEventOut: {
+            /** Attributes */
+            attributes?: {
+                [key: string]: unknown;
+            };
+            /** Environment */
+            environment: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Message */
+            message: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Service Name */
+            service_name: string;
+            severity: components["schemas"]["Severity"];
+            /** Trace Id */
+            trace_id?: string | null;
+        };
+        /**
          * LogIngestBatch
          * @description Envelope kept loose on purpose.
          *
@@ -625,10 +715,65 @@ export interface components {
             /** Events */
             events: unknown[];
         };
+        /**
+         * LogQueryResponse
+         * @description Paginated log query result; ``total`` counts every matching row.
+         */
+        LogQueryResponse: {
+            /** Items */
+            items: components["schemas"]["LogEventOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+        };
         /** MetricIngestBatch */
         MetricIngestBatch: {
             /** Points */
             points: unknown[];
+        };
+        /**
+         * MetricPointOut
+         * @description Read-only analytics view of one stored metric point.
+         */
+        MetricPointOut: {
+            /** Environment */
+            environment: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Labels */
+            labels?: {
+                [key: string]: unknown;
+            };
+            /** Metric Name */
+            metric_name: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Service Name */
+            service_name: string;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: number;
+        };
+        /** MetricQueryResponse */
+        MetricQueryResponse: {
+            /** Items */
+            items: components["schemas"]["MetricPointOut"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
         };
         /** ServiceOut */
         ServiceOut: {
@@ -677,7 +822,9 @@ export interface operations {
     post_deployment_api_v1_deployments_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Ingest-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -694,6 +841,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeploymentOut"];
+                };
+            };
+            /** @description INGEST_API_KEY is configured and the X-Ingest-Key header is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Request body exceeds the size limit */
@@ -747,6 +903,15 @@ export interface operations {
                     "application/json": components["schemas"]["DetectionRunResponse"];
                 };
             };
+            /** @description X-Operator-Key is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Invalid detection window */
             422: {
                 headers: {
@@ -756,7 +921,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Database unavailable */
+            /** @description Operator key or database unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -844,6 +1009,77 @@ export interface operations {
             };
         };
     };
+    acknowledge_incident_detail_api_v1_incidents__incident_id__acknowledge_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IncidentActionIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetailOut"];
+                };
+            };
+            /** @description X-Operator-Key is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Incident not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Incident already resolved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Operator key not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_incident_investigations_api_v1_incidents__incident_id__investigations_get: {
         parameters: {
             query?: never;
@@ -904,6 +1140,15 @@ export interface operations {
                     "application/json": components["schemas"]["InvestigationCreateOut"];
                 };
             };
+            /** @description X-Operator-Key is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Incident not found */
             404: {
                 headers: {
@@ -929,6 +1174,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Operator key not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resolve_incident_detail_api_v1_incidents__incident_id__resolve_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                incident_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["IncidentActionIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentDetailOut"];
+                };
+            };
+            /** @description X-Operator-Key is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Incident not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Incident already resolved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Operator key not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -993,10 +1318,59 @@ export interface operations {
             };
         };
     };
+    get_logs_api_v1_telemetry_logs_get: {
+        parameters: {
+            query?: {
+                service_name?: string | null;
+                environment?: string | null;
+                severity?: components["schemas"]["Severity"] | null;
+                trace_id?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogQueryResponse"];
+                };
+            };
+            /** @description Invalid query parameters */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     post_logs_api_v1_telemetry_logs_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Ingest-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1013,6 +1387,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestResult"];
+                };
+            };
+            /** @description INGEST_API_KEY is configured and the X-Ingest-Key header is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Request body exceeds the size limit */
@@ -1044,10 +1427,58 @@ export interface operations {
             };
         };
     };
+    get_metrics_api_v1_telemetry_metrics_get: {
+        parameters: {
+            query?: {
+                service_name?: string | null;
+                environment?: string | null;
+                metric_name?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricQueryResponse"];
+                };
+            };
+            /** @description Invalid query parameters */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Database unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     post_metrics_api_v1_telemetry_metrics_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Ingest-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1064,6 +1495,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestResult"];
+                };
+            };
+            /** @description INGEST_API_KEY is configured and the X-Ingest-Key header is missing or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Request body exceeds the size limit */

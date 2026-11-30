@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, status
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import enforce_operator_auth
 from app.core.database import get_db
 from app.schemas.health import ErrorResponse
 from app.schemas.investigation import (
@@ -34,13 +35,22 @@ _IN_PROGRESS = {
     "/incidents/{incident_id}/investigations",
     response_model=InvestigationCreateOut,
     status_code=status.HTTP_202_ACCEPTED,
-    responses={404: _NOT_FOUND, 409: _IN_PROGRESS},
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "X-Operator-Key is missing or invalid",
+        },
+        404: _NOT_FOUND,
+        409: _IN_PROGRESS,
+        503: {"model": ErrorResponse, "description": "Operator key not configured"},
+    },
     summary="Queue an investigation for an incident",
 )
 def start_investigation(
     incident_id: UUID,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    _actor: str = Depends(enforce_operator_auth),
 ) -> InvestigationCreateOut:
     created = create_investigation(db, incident_id)
     # The request session is closed after the response; the background task

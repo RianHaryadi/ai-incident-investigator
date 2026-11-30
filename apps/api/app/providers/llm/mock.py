@@ -53,6 +53,10 @@ def _cause_for_rule(rule_id: str) -> str:
         return "database_connection_pool_exhaustion"
     if rule_id == "error_rate_spike":
         return "upstream_dependency_error"
+    if rule_id == "latency_spike":
+        return "downstream_latency_or_saturation"
+    if rule_id == "deploy_regression":
+        return "deployment_introduced_regression"
     return "unclassified_service_degradation"
 
 

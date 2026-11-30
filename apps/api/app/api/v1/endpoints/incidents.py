@@ -7,12 +7,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.api.v1.deps import enforce_operator_auth
 from app.core.database import get_db
 from app.schemas.enums import IncidentStatus, Severity
 from app.schemas.health import ErrorResponse
-from app.schemas.incidents import IncidentDetailOut, IncidentListResponse
+from app.schemas.incidents import (
+    IncidentActionIn,
+    IncidentDetailOut,
+    IncidentListResponse,
+)
 from app.schemas.validation import UtcDatetime
-from app.services.incidents import get_incident, list_incidents
+from app.services.incidents import acknowledge_incident, get_incident, list_incidents, resolve_incident
 
 router = APIRouter(tags=["incidents"])
 
@@ -55,3 +60,49 @@ def get_incident_detail(
     db: Session = Depends(get_db),
 ) -> IncidentDetailOut:
     return get_incident(db, incident_id)
+
+
+@router.patch(
+    "/incidents/{incident_id}/acknowledge",
+    response_model=IncidentDetailOut,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "X-Operator-Key is missing or invalid",
+        },
+        404: {"model": ErrorResponse, "description": "Incident not found"},
+        409: {"model": ErrorResponse, "description": "Incident already resolved"},
+        503: {"model": ErrorResponse, "description": "Operator key not configured"},
+    },
+    summary="Acknowledge an incident (open -> investigating)",
+)
+def acknowledge_incident_detail(
+    incident_id: UUID,
+    payload: IncidentActionIn | None = None,
+    db: Session = Depends(get_db),
+    actor: str = Depends(enforce_operator_auth),
+) -> IncidentDetailOut:
+    return acknowledge_incident(db, incident_id, payload or IncidentActionIn(), actor=actor)
+
+
+@router.patch(
+    "/incidents/{incident_id}/resolve",
+    response_model=IncidentDetailOut,
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "X-Operator-Key is missing or invalid",
+        },
+        404: {"model": ErrorResponse, "description": "Incident not found"},
+        409: {"model": ErrorResponse, "description": "Incident already resolved"},
+        503: {"model": ErrorResponse, "description": "Operator key not configured"},
+    },
+    summary="Resolve an incident with an optional note",
+)
+def resolve_incident_detail(
+    incident_id: UUID,
+    payload: IncidentActionIn | None = None,
+    db: Session = Depends(get_db),
+    actor: str = Depends(enforce_operator_auth),
+) -> IncidentDetailOut:
+    return resolve_incident(db, incident_id, payload or IncidentActionIn(), actor=actor)

@@ -1,0 +1,211 @@
+# Production stack (WP0B).
+#
+# Deploy with Coolify: point the domain at the `web` service, port 80. The
+# API is deliberately NOT published on a host port - it is reachable only
+# from the compose network and from the shared external network, so the
+# operator endpoints (X-Operator-Key) are not directly exposed to the
+# internet. The dashboard itself is behind HTTP Basic Auth.
+#
+# Every credential below is mandatory and has no default: compose refuses to
+# start with `${VAR:?message}` when the variable is unset. There is no demo
+# password and no demo provider anywhere in this file.
+#
+# Required environment (from the platform's secret store):
+#   POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, DATABASE_URL,
+#   LLM_PROVIDER, LLM_MODEL, LLM_API_KEY,
+#   INGEST_API_KEY, OPERATOR_API_KEY,
+#   ALERT_TELEGRAM_BOT_TOKEN, ALERT_TELEGRAM_CHAT_ID,
+#   DASHBOARD_BASIC_AUTH_USER, DASHBOARD_BASIC_AUTH_PASSWORD
+# Optional:
+#   ALERT_WEBHOOK_URL
+#   SCHEDULER_INTERVAL_SECONDS, SCHEDULER_WINDOW_SECONDS
+#   INVESTIGATOR_NETWORK_NAME (default: investigator-internal)
+#
+# Alerting: the Telegram group is the primary destination, so the bot token
+# and the chat id are mandatory (the backend refuses to start without one
+# complete channel). The generic webhook stays optional.
+#
+name: ai-incident-investigator-prod
+
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:?POSTGRES_USER is required} -d ${POSTGRES_DB:?POSTGRES_DB is required}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+    networks:
+      - default
+
+  # One-shot schema migration. The API starts only after it exits 0, so a
+  # failed migration can never leave the API serving against an old schema.
+  migrate:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+      target: runtime
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      # Same production safety envelope as the API: the backend refuses to
+      # build an unsafe configuration, and the migration job imports the
+      # same settings module.
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      INGEST_API_KEY: ${INGEST_API_KEY:?INGEST_API_KEY is required}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:?OPERATOR_API_KEY is required}
+      LLM_PROVIDER: ${LLM_PROVIDER:?LLM_PROVIDER is required}
+      LLM_MODEL: ${LLM_MODEL:?LLM_MODEL is required}
+      LLM_API_KEY: ${LLM_API_KEY:?LLM_API_KEY is required}
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:?ALERT_TELEGRAM_BOT_TOKEN is required}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:?ALERT_TELEGRAM_CHAT_ID is required}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      # Absolute path to the migration scripts: this job runs them.
+      ALEMBIC_SCRIPT_LOCATION: /app/migrations
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - default
+
+  api:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+      target: runtime
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      LLM_PROVIDER: ${LLM_PROVIDER:?LLM_PROVIDER is required}
+      LLM_MODEL: ${LLM_MODEL:?LLM_MODEL is required}
+      LLM_API_KEY: ${LLM_API_KEY:?LLM_API_KEY is required}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_PROMPT_MAX_CHARS: ${LLM_PROMPT_MAX_CHARS:-8000}
+      INGEST_API_KEY: ${INGEST_API_KEY:?INGEST_API_KEY is required}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:?OPERATOR_API_KEY is required}
+      # The Telegram group is the primary alert destination, so the bot token
+      # and the chat id are mandatory. The generic webhook is optional.
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:?ALERT_TELEGRAM_BOT_TOKEN is required}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:?ALERT_TELEGRAM_CHAT_ID is required}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_TIMEOUT_SECONDS: ${ALERT_TIMEOUT_SECONDS:-5}
+      INVESTIGATION_AUTO_TRIGGER: "true"
+      # Absolute path to the migration scripts: the installed package does not
+      # live next to them, so the readiness check must be told where they are.
+      ALEMBIC_SCRIPT_LOCATION: /app/migrations
+      DETECTION_WINDOW_SECONDS: ${DETECTION_WINDOW_SECONDS:-300}
+      DETECTION_ERROR_RATE_THRESHOLD: ${DETECTION_ERROR_RATE_THRESHOLD:-0.10}
+      DETECTION_DB_POOL_RATIO_THRESHOLD: ${DETECTION_DB_POOL_RATIO_THRESHOLD:-0.90}
+      DETECTION_LATENCY_P95_THRESHOLD_MS: ${DETECTION_LATENCY_P95_THRESHOLD_MS:-1000}
+    expose:
+      - "8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5).status==200 else 1)",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - default
+      - investigator
+
+  scheduler:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+      target: runtime
+    command: ["python", "-m", "scripts.run_scheduler"]
+    environment:
+      APP_ENV: production
+      SCHEDULER_API_URL: http://api:8000
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-300}
+      SCHEDULER_WINDOW_SECONDS: ${SCHEDULER_WINDOW_SECONDS:-300}
+      # POST /api/v1/detection/run is a mutation endpoint: without the
+      # operator credential the scheduler gets 401 in every deployment.
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:?OPERATOR_API_KEY is required}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - default
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/docker/web.Dockerfile
+      target: prod
+    environment:
+      # Startup fails when either value is empty; the password is never
+      # printed and never written to disk in clear text.
+      DASHBOARD_BASIC_AUTH_USER: ${DASHBOARD_BASIC_AUTH_USER:?DASHBOARD_BASIC_AUTH_USER is required}
+      DASHBOARD_BASIC_AUTH_PASSWORD: ${DASHBOARD_BASIC_AUTH_PASSWORD:?DASHBOARD_BASIC_AUTH_PASSWORD is required}
+      # The API requires X-Operator-Key on every mutating endpoint. The
+      # browser must never hold this credential, so the trusted nginx
+      # container injects it into the proxied /api/ requests. Same value as
+      # the api and scheduler services use.
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:?OPERATOR_API_KEY is required}
+    expose:
+      - "80"
+    # nginx runs as a non-root user but must bind the privileged port 80 for
+    # the platform proxy. NET_BIND_SERVICE is the minimal capability for that;
+    # the process itself stays unprivileged.
+    cap_add:
+      - NET_BIND_SERVICE
+    # /healthz is served without basic auth (see infra/docker/nginx.conf) so
+    # the container healthcheck can reach it.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - default
+
+volumes:
+  pgdata:
+
+networks:
+  default:
+    driver: bridge
+  # Shared with the app stacks that forward telemetry here. Created once by
+  # the platform (`docker network create <name>`), then every stack that
+  # needs to reach this API joins it by name. The default name is a
+  # dedicated internal network, not the shared public one.
+  investigator:
+    name: ${INVESTIGATOR_NETWORK_NAME:-investigator-internal}
+    external: true

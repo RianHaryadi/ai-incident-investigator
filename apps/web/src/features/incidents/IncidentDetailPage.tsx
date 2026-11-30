@@ -9,11 +9,13 @@ import {
 } from "../../components/badges";
 import {
   ApiError,
+  acknowledgeIncident,
   describeError,
   getIncident,
   getInvestigation,
   isAbortError,
   listIncidentInvestigations,
+  resolveIncident,
   startInvestigation,
   type IncidentDetailOut,
   type InvestigationDetailOut,
@@ -294,6 +296,30 @@ export function IncidentDetailPage() {
     }
   }
 
+  async function handleAcknowledge() {
+    if (!id) return;
+    setActionError(null);
+    try {
+      const updated = await acknowledgeIncident(id);
+      setIncident(updated);
+      setNotice(`Acknowledged — status ${updated.status}.`);
+    } catch (cause: unknown) {
+      setActionError(describeError(cause));
+    }
+  }
+
+  async function handleResolve() {
+    if (!id) return;
+    setActionError(null);
+    try {
+      const updated = await resolveIncident(id);
+      setIncident(updated);
+      setNotice(`Resolved ${updated.id.slice(0, 8)}.`);
+    } catch (cause: unknown) {
+      setActionError(describeError(cause));
+    }
+  }
+
   function scrollToEvidence(evidenceId: string) {
     const element = document.getElementById(`evidence-${evidenceId}`);
     if (element && typeof element.scrollIntoView === "function") {
@@ -428,6 +454,25 @@ export function IncidentDetailPage() {
                 ? "Investigating…"
                 : "Investigate"}
           </button>
+          {incident.status === "open" ? (
+            <button
+              type="button"
+              onClick={() => void handleAcknowledge()}
+              className="rounded-md border border-amber-600 px-4 py-2 text-sm font-semibold text-amber-200 hover:bg-amber-900/40"
+            >
+              Acknowledge
+            </button>
+          ) : null}
+          {incident.status !== "resolved" &&
+          incident.status !== "closed" ? (
+            <button
+              type="button"
+              onClick={() => void handleResolve()}
+              className="rounded-md border border-emerald-600 px-4 py-2 text-sm font-semibold text-emerald-200 hover:bg-emerald-900/40"
+            >
+              Resolve
+            </button>
+          ) : null}
         </div>
 
         <div
@@ -535,11 +580,13 @@ export function IncidentDetailPage() {
               {report.conclusion ? (
                 <Badge tone="violet">{report.conclusion}</Badge>
               ) : null}
-              <Badge tone={report.requires_human_review ? "amber" : "green"}>
-                {report.requires_human_review
-                  ? "Human review required"
-                  : "No human review required"}
-              </Badge>
+              {report.status === "completed" ? (
+                <Badge tone={report.requires_human_review ? "amber" : "green"}>
+                  {report.requires_human_review
+                    ? "Human review required"
+                    : "No human review required"}
+                </Badge>
+              ) : null}
             </div>
           ) : null}
         </div>

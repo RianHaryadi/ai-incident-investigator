@@ -19,6 +19,8 @@ from app.repositories import detection as repository
 
 RULE_ERROR_RATE = "error_rate_spike"
 RULE_DB_POOL = "db_pool_exhaustion"
+RULE_LATENCY = "latency_spike"
+RULE_DEPLOY_REGRESSION = "deploy_regression"
 
 _MESSAGE_PREVIEW = 160
 
@@ -56,6 +58,36 @@ def _human_delta(started_at: datetime, deployed_at: datetime) -> str:
     return f"{seconds}s"
 
 
+def _error_rate_metric_candidates(
+    session: Session,
+    *,
+    service_id,
+    window_start: datetime,
+    window_end: datetime,
+) -> list[tuple[MetricPoint, str]]:
+    points = repository.metric_points(
+        session,
+        service_id=service_id,
+        metric_names=("http_requests_total",),
+        start=window_start,
+        end=window_end,
+    )
+    candidates: list[tuple[MetricPoint, str]] = []
+    for point in points:
+        route = point.labels.get("route", "unknown")
+        status_class = str(point.labels.get("status_class", "")).lower()
+        if status_class != "5xx":
+            continue
+        candidates.append(
+            (
+                point,
+                f"HTTP 5xx increment at {_clock(point.recorded_at)}"
+                f" (status_class=5xx, route={route})",
+            )
+        )
+    return candidates
+
+
 def _metric_candidates(
     session: Session,
     *,
@@ -91,6 +123,40 @@ def _metric_candidates(
                 )
             candidates.append((point, reason))
         return candidates
+
+    if rule_id in (RULE_LATENCY, "latency_spike"):
+        points = repository.metric_points(
+            session,
+            service_id=service_id,
+            metric_names=("http_request_duration_ms", "http_requests_total"),
+            start=window_start,
+            end=window_end,
+        )
+        slowest = sorted(points, key=lambda p: p.value, reverse=True)
+        candidates = []
+        for point in slowest:
+            route = point.labels.get("route", "unknown")
+            if point.metric_name == "http_request_duration_ms":
+                reason = (
+                    f"slowest latency sample {point.value:.0f}ms at"
+                    f" {_clock(point.recorded_at)} (route={route})"
+                )
+            else:
+                status_class = str(point.labels.get("status_class", "")).lower()
+                reason = (
+                    f"request sample at {_clock(point.recorded_at)}"
+                    f" (status_class={status_class or 'unknown'}, route={route})"
+                )
+            candidates.append((point, reason))
+        return candidates
+
+    if rule_id in (RULE_DEPLOY_REGRESSION, "deploy_regression"):
+        return _error_rate_metric_candidates(
+            session,
+            service_id=service_id,
+            window_start=window_start,
+            window_end=window_end,
+        )
 
     # db_pool_exhaustion: both gauges, with the pool ratio spelled out.
     points = repository.metric_points(

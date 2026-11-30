@@ -35,8 +35,9 @@ export function Layout({ children }: { children: ReactNode }) {
 
       <footer className="border-t border-slate-800/80 px-6 py-5">
         <div className="mx-auto max-w-5xl text-xs text-slate-500">
-          Evidence-grounded investigation · default provider: mock
-          (regression baseline, not an AI quality claim)
+          Evidence-grounded investigation. The configured provider appears on
+          each report; with the mock provider it is a deterministic regression
+          baseline, not a claim about model quality.
         </div>
       </footer>
     </div>
