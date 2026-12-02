@@ -144,8 +144,9 @@ def resolve_incident(
         from app.core.config import get_settings
         from app.services import alerting as alerting_service
 
+        settings = get_settings()
         alerting_service.notify_incident_resolved(
-            get_settings(),
+            settings,
             title=incident.title,
             severity=incident.severity.value,
             service=service.name,

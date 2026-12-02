@@ -436,6 +436,10 @@ export interface components {
              */
             started_at: string;
             status: components["schemas"]["IncidentStatus"];
+            /** Ticket Id */
+            ticket_id?: string | null;
+            /** Ticket Url */
+            ticket_url?: string | null;
             /** Title */
             title: string;
             /**
@@ -488,6 +492,10 @@ export interface components {
              */
             started_at: string;
             status: components["schemas"]["IncidentStatus"];
+            /** Ticket Id */
+            ticket_id?: string | null;
+            /** Ticket Url */
+            ticket_url?: string | null;
             /** Title */
             title: string;
             /**

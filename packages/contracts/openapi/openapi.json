@@ -424,6 +424,28 @@
           "status": {
             "$ref": "#/components/schemas/IncidentStatus"
           },
+          "ticket_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Id"
+          },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -538,6 +560,28 @@
           },
           "status": {
             "$ref": "#/components/schemas/IncidentStatus"
+          },
+          "ticket_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Id"
+          },
+          "ticket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticket Url"
           },
           "title": {
             "title": "Title",

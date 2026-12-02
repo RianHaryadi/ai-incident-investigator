@@ -644,6 +644,16 @@ def execute_investigation(investigation_id: UUID) -> None:
                 status="completed",
                 conclusion=output.conclusion.value,
             )
+            try:
+                from app.services import alerting as alerting_service
+
+                alerting_service.send_ticket(
+                    settings,
+                    incident.id,
+                    event="update",
+                )
+            except Exception:
+                logger.warning("Investigation ticket hook failed", exc_info=True)
         except ProviderError as exc:
             logger.warning(
                 "Investigation provider failed investigation_id=%s code=%s",

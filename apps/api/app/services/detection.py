@@ -843,6 +843,7 @@ def _persist_incident(
         peak_at=evaluation.peak_at or incident.started_at,
         settings=settings,
         metric_point_ids=evaluation.evidence_metric_ids,
+        correlate_smoke_deployment=created,
     )
 
     if created:
@@ -1009,6 +1010,20 @@ def run_detection(
                 alerting_service.notify_incident_created(settings, **alert)
         except Exception:
             logger.warning("Incident alert hook failed", exc_info=True)
+
+    for item in results:
+        if item.incident_id is None or item.action != "updated":
+            continue
+        try:
+            from app.services import alerting as alerting_service
+
+            alerting_service.send_ticket(
+                settings,
+                item.incident_id,
+                event="update",
+            )
+        except Exception:
+            logger.warning("Incident ticket hook failed", exc_info=True)
 
     return DetectionRunResponse(
         evaluated_services=len(services),

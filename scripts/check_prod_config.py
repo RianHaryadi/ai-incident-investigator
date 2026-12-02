@@ -165,6 +165,32 @@ def main() -> int:
             f"optional (got {webhook!r})",
         )
 
+    # Ticket configuration is optional by default but must pass through to both
+    # services that construct production Settings.
+    for service in (api, migrate):
+        environment = service.get("environment", {})
+        provider = str(environment.get("TICKET_PROVIDER", ""))
+        check(
+            provider == "${TICKET_PROVIDER:-none}",
+            f"service {service.get('_name')}: TICKET_PROVIDER must default to none",
+        )
+        for key in (
+            "TICKET_WEBHOOK_URL",
+            "TICKET_WEBHOOK_AUTH_HEADER",
+            "TICKET_WEBHOOK_AUTH_VALUE",
+            "TICKET_INCIDENT_BASE_URL",
+        ):
+            value = str(environment.get(key, ""))
+            check(
+                value.startswith("${") and value.endswith(":-}"),
+                f"service {service.get('_name')}: {key} must stay optional",
+            )
+        check(
+            str(environment.get("TICKET_TIMEOUT_SECONDS", ""))
+            == "${TICKET_TIMEOUT_SECONDS:-5}",
+            f"service {service.get('_name')}: TICKET_TIMEOUT_SECONDS must default to 5",
+        )
+
     # The installed package does not live next to the migration scripts, so
     # the readiness check needs the absolute path.
     for service in (api, migrate):

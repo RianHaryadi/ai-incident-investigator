@@ -6,14 +6,157 @@ Called synchronously after commit so DB state is durable first.
 
 from __future__ import annotations
 
+import hashlib
 import urllib.parse
 import urllib.request
+from typing import Literal
 from uuid import UUID
 
+from sqlalchemy.orm import Session
+
 from app.core.config import Settings
+from app.core.database import get_session_factory
 from app.core.logging import get_logger
+from app.providers.tickets import (
+    DeploymentInput,
+    TicketProviderError,
+    TicketRequest,
+    TicketResult,
+    get_ticket_provider,
+)
+from app.repositories import detection as detection_repository
+from app.repositories import investigations as investigation_repository
+from app.schemas.enums import InvestigationStatus
 
 logger = get_logger(__name__)
+
+
+def ticket_idempotency_key(fingerprint: str, deployment_event_id: UUID | None) -> str:
+    value = f"{fingerprint}:{deployment_event_id or 'none'}"
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def build_ticket_request(
+    session: Session,
+    *,
+    incident_id: UUID,
+    event: Literal["create", "update", "resolve"],
+    settings: Settings,
+) -> TicketRequest:
+    row = detection_repository.get_incident(session, incident_id)
+    if row is None:
+        raise LookupError("Incident not found")
+    incident, service, _ = row
+    evidence = investigation_repository.list_evidence(session, incident.id)
+    deployments = [deployment for _, _, _, deployment in evidence if deployment]
+    deployment = max(deployments, key=lambda item: item.deployed_at, default=None)
+    deployment_input = None
+    deployment_id = None
+    if deployment is not None:
+        deployment_id = deployment.id
+        metadata = deployment.metadata_ or {}
+        commit = metadata.get("commit")
+        source = metadata.get("source")
+        deployment_input = DeploymentInput(
+            version=deployment.version,
+            commit=commit if isinstance(commit, str) else None,
+            deployed_at=deployment.deployed_at,
+            source=source if isinstance(source, str) else None,
+        )
+    failed_checks = tuple(
+        sorted(
+            {
+                check
+                for _, _, metric, _ in evidence
+                if metric is not None
+                and metric.metric_name == "smoke_check_failed"
+                and metric.value == 1
+                and isinstance((check := metric.labels.get("check")), str)
+                and check
+            }
+        )
+    )
+    hypothesis = None
+    for investigation in investigation_repository.list_investigations(
+        session, incident.id
+    ):
+        if investigation.status is InvestigationStatus.COMPLETED:
+            hypotheses = investigation_repository.list_hypotheses(
+                session, investigation.id
+            )
+            rank_one = next((item for item in hypotheses if item.rank == 1), None)
+            hypothesis = rank_one.cause if rank_one else None
+            break
+    summary = (
+        f"{incident.title}; rule={incident.rule_id}; "
+        f"failed_checks={','.join(failed_checks) or 'none'}"
+    )[:1000]
+    base = (settings.ticket_incident_base_url or "").rstrip("/")
+    incident_url = (
+        f"{base}/incidents/{incident.id}"
+        if base
+        else f"/api/v1/incidents/{incident.id}"
+    )
+    return TicketRequest(
+        incident_id=incident.id,
+        service=service.name,
+        environment=service.environment,
+        title=incident.title,
+        severity=incident.severity.value,
+        summary=summary,
+        failed_checks=failed_checks,
+        deployment=deployment_input,
+        investigation_hypothesis=hypothesis,
+        incident_url=incident_url,
+        idempotency_key=ticket_idempotency_key(
+            incident.fingerprint, deployment_id
+        ),
+        event=event,
+    )
+
+
+def send_ticket(
+    settings: Settings,
+    incident_id: UUID,
+    *,
+    event: Literal["create", "update", "resolve"],
+    session: Session | None = None,
+) -> TicketResult | None:
+    """Submit and persist a ticket without raising into incident lifecycle."""
+
+    own_session = session is None
+    ticket_session = session or get_session_factory()()
+    try:
+        provider = get_ticket_provider(settings)
+        if provider.name == "none":
+            return None
+        request = build_ticket_request(
+            ticket_session,
+            incident_id=incident_id,
+            event=event,
+            settings=settings,
+        )
+        result = provider.submit(request)
+        row = detection_repository.get_incident(ticket_session, incident_id)
+        if row is None:
+            raise LookupError("Incident not found")
+        incident = row[0]
+        if result.ticket_id is not None:
+            incident.ticket_id = result.ticket_id
+        if result.ticket_url is not None:
+            incident.ticket_url = result.ticket_url
+        ticket_session.commit()
+        return result
+    except Exception as exc:
+        ticket_session.rollback()
+        code = exc.code if isinstance(exc, TicketProviderError) else "TICKET_INTERNAL_ERROR"
+        logger.warning(
+            "Ticket delivery failed incident_id=%s code=%s", incident_id, code
+        )
+        return None
+    finally:
+        if own_session:
+            ticket_session.close()
 
 
 def _post_json(url: str, payload: dict, timeout: float) -> None:
@@ -143,6 +286,7 @@ def notify_incident_created(
             "reason": reason,
         },
     )
+    send_ticket(settings, incident_id, event="create")
 
 
 def notify_incident_resolved(
@@ -178,6 +322,7 @@ def notify_incident_resolved(
             "resolved_by": resolved_by,
         },
     )
+    send_ticket(settings, incident_id, event="resolve")
 
 
 def notify_investigation_done(

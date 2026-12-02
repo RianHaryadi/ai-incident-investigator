@@ -136,6 +136,20 @@ def _production_config_problems(settings: Settings) -> list[str]:
             problems.append("ALERT_TELEGRAM_BOT_TOKEN")
             problems.append("ALERT_TELEGRAM_CHAT_ID")
 
+    ticket_provider = (settings.ticket_provider or "").strip().lower()
+    if ticket_provider not in {"none", "webhook"}:
+        problems.append("TICKET_PROVIDER")
+    if ticket_provider == "webhook" and not (
+        settings.ticket_webhook_url or ""
+    ).strip():
+        problems.append("TICKET_WEBHOOK_URL")
+    ticket_auth_header = (settings.ticket_webhook_auth_header or "").strip()
+    ticket_auth_value = (settings.ticket_webhook_auth_value or "").strip()
+    if bool(ticket_auth_header) != bool(ticket_auth_value):
+        problems.extend(
+            ["TICKET_WEBHOOK_AUTH_HEADER", "TICKET_WEBHOOK_AUTH_VALUE"]
+        )
+
     return problems
 
 
@@ -220,6 +234,14 @@ class Settings(BaseSettings):
     alert_telegram_chat_id: str | None = None
     alert_webhook_url: str | None = None
     alert_timeout_seconds: float = Field(default=5.0, gt=0)
+
+    # --- Incident ticket lifecycle (SMOKE-5) -----------------------------
+    ticket_provider: str = "none"
+    ticket_webhook_url: str | None = None
+    ticket_webhook_auth_header: str | None = None
+    ticket_webhook_auth_value: str | None = None
+    ticket_timeout_seconds: float = Field(default=5.0, gt=0)
+    ticket_incident_base_url: str | None = None
 
     detection_deployment_window_seconds: int = Field(default=600, ge=0)
 
