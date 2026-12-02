@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ RULE_ERROR_RATE = "error_rate_spike"
 RULE_DB_POOL = "db_pool_exhaustion"
 RULE_LATENCY = "latency_spike"
 RULE_DEPLOY_REGRESSION = "deploy_regression"
+RULE_SMOKE_CHECK = "smoke_check_failed"
 
 _MESSAGE_PREVIEW = 160
 
@@ -158,6 +160,30 @@ def _metric_candidates(
             window_end=window_end,
         )
 
+    if rule_id == RULE_SMOKE_CHECK:
+        # Only the failing observations become evidence: a pass is not a cause.
+        points = repository.metric_points(
+            session,
+            service_id=service_id,
+            metric_names=("smoke_check_failed",),
+            start=window_start,
+            end=window_end,
+        )
+        candidates = []
+        for point in points:
+            if point.value != 1:
+                continue
+            check_name = str(point.labels.get("check", "unknown"))
+            failure_reason = str(point.labels.get("reason", "unknown"))
+            candidates.append(
+                (
+                    point,
+                    f"smoke check '{check_name}' failed at"
+                    f" {_clock(point.recorded_at)} (reason={failure_reason})",
+                )
+            )
+        return candidates
+
     # db_pool_exhaustion: both gauges, with the pool ratio spelled out.
     points = repository.metric_points(
         session,
@@ -215,6 +241,18 @@ def _deployment_reason(incident: Incident, deployment: DeploymentEvent) -> str:
     )
 
 
+def _smoke_deployment_reason(
+    incident: Incident, deployment: DeploymentEvent
+) -> str:
+    """The deployment that preceded the failing smoke check."""
+
+    delta = _human_delta(incident.started_at, deployment.deployed_at)
+    return (
+        f"last deployment {deployment.version} {delta} before the failed check"
+        " (correlation, not causal proof)"
+    )
+
+
 def correlate_evidence(
     session: Session,
     *,
@@ -225,19 +263,31 @@ def correlate_evidence(
     window_end: datetime,
     peak_at: datetime,
     settings: Settings,
+    metric_point_ids: tuple[UUID, ...] = (),
 ) -> bool:
     """Link missing evidence rows for one incident. Returns True if any added."""
 
     added = False
 
+    # The smoke streak can start before the detection window, so its evidence
+    # window starts at the incident (the streak start), not at the window.
+    effective_start = (
+        incident.started_at if rule_id == RULE_SMOKE_CHECK else window_start
+    )
+
     metric_candidates = _metric_candidates(
         session,
         service_id=service.id,
         rule_id=rule_id,
-        window_start=window_start,
+        window_start=effective_start,
         window_end=window_end,
         settings=settings,
     )
+    if rule_id == RULE_SMOKE_CHECK:
+        evidence_ids = set(metric_point_ids)
+        metric_candidates = [
+            item for item in metric_candidates if item[0].id in evidence_ids
+        ]
     metric_candidates.sort(
         key=lambda item: _sort_key(item[0].recorded_at, peak_at, item[0].id)
     )
@@ -287,6 +337,31 @@ def correlate_evidence(
         ):
             log_remaining -= 1
             added = True
+
+    if rule_id == RULE_SMOKE_CHECK:
+        # Only the last deployment before the failing streak, looked back with
+        # the deploy-regression window: a smoke failure is usually explained by
+        # the deploy that preceded it.
+        earliest = incident.started_at - timedelta(
+            seconds=settings.detection_deploy_regression_window_seconds
+        )
+        deployments = repository.deployments_before(
+            session,
+            service_id=service.id,
+            environment=service.environment,
+            started_at=incident.started_at,
+            earliest=earliest,
+            limit=1,
+        )
+        for deployment in deployments:
+            if repository.add_deployment_evidence(
+                session,
+                incident_id=incident.id,
+                deployment_event_id=deployment.id,
+                relevance_reason=_smoke_deployment_reason(incident, deployment),
+            ):
+                added = True
+        return added
 
     earliest = incident.started_at - timedelta(
         seconds=settings.detection_deployment_window_seconds

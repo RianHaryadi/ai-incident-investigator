@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.core.logging import get_logger
-from app.models import Incident, Service
+from app.models import Incident, MetricPoint, Service
 from app.repositories import detection as repository
 from app.schemas.detection import (
     DetectionResultItem,
@@ -38,6 +38,13 @@ from app.schemas.detection import (
 )
 from app.schemas.enums import IncidentStatus, Severity
 from app.services import correlation
+from app.smoke.registry import (
+    ServiceTier,
+    SmokeRegistry,
+    load_registry,
+    tier_failure_threshold,
+    tier_interval_seconds,
+)
 
 logger = get_logger(__name__)
 
@@ -45,12 +52,16 @@ RULE_ERROR_RATE = "error_rate_spike"
 RULE_DB_POOL = "db_pool_exhaustion"
 RULE_LATENCY = "latency_spike"
 RULE_DEPLOY_REGRESSION = "deploy_regression"
+RULE_SMOKE_CHECK = "smoke_check_failed"
+# The unit the smoke runner emits for its boolean observations.
+SMOKE_UNIT = "boolean"
 
 RULE_TITLES = {
     RULE_ERROR_RATE: "Elevated API error rate",
     RULE_DB_POOL: "Database connection pool exhaustion",
     RULE_LATENCY: "Elevated API latency",
     RULE_DEPLOY_REGRESSION: "Error spike after deployment",
+    RULE_SMOKE_CHECK: "Smoke check failed",
 }
 
 _SEVERITY_ORDER = {
@@ -72,6 +83,10 @@ class RuleEvaluation:
     started_at: datetime | None
     peak_at: datetime | None
     latest_at: datetime | None
+    # The exact metric rows that are evidence for this evaluation. Only the
+    # smoke rule uses it; every other rule leaves it empty and its evidence
+    # selection stays exactly as it was.
+    evidence_metric_ids: tuple[UUID, ...] = ()
 
 
 def percentile_nearest_rank(values: Sequence[float], percentile: float) -> float:
@@ -512,6 +527,207 @@ def _evaluate_deploy_regression(
     )
 
 
+def _smoke_registry(settings: Settings) -> SmokeRegistry | None:
+    """Load the smoke registry, or ``None`` when it cannot be used.
+
+    A missing or malformed registry must never break detection: the other
+    rules keep running and the smoke rule reports "insufficient sample".
+    """
+
+    try:
+        return load_registry(settings.smoke_registry_path)
+    except Exception as exc:  # noqa: BLE001 - a broken registry is not fatal
+        logger.warning(
+            "Smoke registry unavailable (%s); smoke rule is skipped",
+            type(exc).__name__,
+        )
+        return None
+
+
+def _is_valid_smoke_observation(
+    point: MetricPoint, declared: set[str]
+) -> bool:
+    """Is this observation a well-formed report of a declared smoke check?
+
+    The metric ingest endpoint is open to every producer holding the ingest
+    key, so an observation only counts when it carries the boolean unit, a
+    strictly 0/1 value, and the name of a check the registry declares for this
+    service. Anything else is ignored rather than trusted.
+    """
+
+    if point.unit != SMOKE_UNIT:
+        return False
+    if point.value not in (0, 1):
+        return False
+    check_name = point.labels.get("check")
+    if not isinstance(check_name, str) or not check_name:
+        return False
+    return check_name in declared
+
+
+def _evaluate_smoke_check(
+    session: Session,
+    *,
+    service: Service,
+    start: datetime,
+    end: datetime,
+    window_seconds: int,
+    settings: Settings,
+    registry: SmokeRegistry | None,
+) -> RuleEvaluation:
+    """Raise an incident when a smoke check failed N times in a row.
+
+    ``N`` is the failure threshold of the service tier, taken from the smoke
+    registry. The lookback is ``tier interval * N``, not the request window:
+    the standard tier probes every 300s and needs three consecutive failures,
+    a 900s span that a 300s window can never contain.
+    """
+
+    severity = settings.detection_smoke_critical_severity
+    if registry is None:
+        return RuleEvaluation(
+            rule_id=RULE_SMOKE_CHECK,
+            triggered=False,
+            sufficient_sample=False,
+            reason="smoke registry unavailable; smoke check not evaluated",
+            severity=severity,
+            started_at=None,
+            peak_at=None,
+            latest_at=None,
+        )
+
+    entry = registry.find(service.name, service.environment)
+    if entry is None:
+        return RuleEvaluation(
+            rule_id=RULE_SMOKE_CHECK,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: service {service.name}/"
+                f"{service.environment} is not in the smoke registry"
+            ),
+            severity=severity,
+            started_at=None,
+            peak_at=None,
+            latest_at=None,
+        )
+
+    tier = entry.tier
+    threshold = tier_failure_threshold(tier, settings)
+    interval = tier_interval_seconds(tier, settings)
+    if tier is ServiceTier.STANDARD:
+        severity = settings.detection_smoke_standard_severity
+
+    # The registry is the trust boundary: only the checks it declares for this
+    # service can be probed, so only those may raise an incident.
+    declared = {check.name for check in entry.checks}
+
+    lookback = interval * threshold
+    # The streak is bound to the tier cadence, not to the request window: an
+    # operator-supplied wide window must not keep an old streak alive.
+    earliest = end - timedelta(seconds=lookback)
+    points = repository.metric_points(
+        session,
+        service_id=service.id,
+        metric_names=("smoke_check_failed",),
+        start=earliest,
+        end=end,
+    )
+    valid = [
+        point
+        for point in points
+        if _is_valid_smoke_observation(point, declared)
+    ]
+    if not valid:
+        return RuleEvaluation(
+            rule_id=RULE_SMOKE_CHECK,
+            triggered=False,
+            sufficient_sample=False,
+            reason=(
+                f"insufficient sample: no valid smoke_check_failed observations "
+                f"for {service.name}/{service.environment} in the last "
+                f"{lookback}s"
+            ),
+            severity=severity,
+            started_at=None,
+            peak_at=None,
+            latest_at=None,
+        )
+
+    grouped: dict[str, list[MetricPoint]] = {}
+    for point in valid:
+        check_name = str(point.labels["check"])
+        grouped.setdefault(check_name, []).append(point)
+
+    failing: list[tuple[str, list[MetricPoint]]] = []
+    for check_name in sorted(grouped):
+        ordered = grouped[check_name]
+        tail = ordered[-threshold:]
+        if len(tail) == threshold and all(point.value == 1 for point in tail):
+            failing.append((check_name, tail))
+
+    latest = max(point.recorded_at for point in valid)
+
+    if not failing:
+        # A clear verdict requires every declared check to have spoken for
+        # itself: the latest valid observation of each must be a pass. A
+        # sibling's healthy data must never clear a check that went silent.
+        all_clear = all(
+            grouped.get(name)
+            and grouped[name][-1].value == 0
+            for name in sorted(declared)
+        )
+        if not all_clear:
+            return RuleEvaluation(
+                rule_id=RULE_SMOKE_CHECK,
+                triggered=False,
+                sufficient_sample=False,
+                reason=(
+                    f"insufficient sample: not every declared smoke check of "
+                    f"{service.name}/{service.environment} reported a pass "
+                    f"(tier {tier.value}, threshold {threshold})"
+                ),
+                severity=severity,
+                started_at=None,
+                peak_at=latest,
+                latest_at=latest,
+            )
+        return RuleEvaluation(
+            rule_id=RULE_SMOKE_CHECK,
+            triggered=False,
+            sufficient_sample=True,
+            reason=(
+                f"no smoke check failed {threshold} consecutive times "
+                f"(tier {tier.value}, threshold {threshold})"
+            ),
+            severity=severity,
+            started_at=None,
+            peak_at=latest,
+            latest_at=latest,
+        )
+
+    names = ", ".join(name for name, _ in failing)
+    started = min(tail[0].recorded_at for _, tail in failing)
+    peak = max(tail[-1].recorded_at for _, tail in failing)
+    evidence_ids = tuple(
+        point.id for _, tail in failing for point in tail
+    )
+    return RuleEvaluation(
+        rule_id=RULE_SMOKE_CHECK,
+        triggered=True,
+        sufficient_sample=True,
+        reason=(
+            f"smoke check failed {threshold} consecutive times "
+            f"(tier {tier.value}, threshold {threshold}): {names}"
+        ),
+        severity=severity,
+        started_at=started,
+        peak_at=peak,
+        latest_at=latest,
+        evidence_metric_ids=evidence_ids,
+    )
+
+
 def _maybe_auto_resolve(
     session: Session,
     *,
@@ -626,6 +842,7 @@ def _persist_incident(
         window_end=window_end,
         peak_at=evaluation.peak_at or incident.started_at,
         settings=settings,
+        metric_point_ids=evaluation.evidence_metric_ids,
     )
 
     if created:
@@ -645,6 +862,9 @@ def run_detection(
     settings = get_settings()
     request = payload or DetectionRunRequest()
     window_start, window_end, window_seconds = _resolve_window(request, settings)
+    # The registry is loaded once per run: it is a file on disk and the tier
+    # policy must not be re-read for every service.
+    smoke_registry = _smoke_registry(settings)
 
     services = repository.list_services(
         session,
@@ -690,6 +910,15 @@ def run_detection(
                 end=window_end,
                 window_seconds=window_seconds,
                 settings=settings,
+            ),
+            _evaluate_smoke_check(
+                session,
+                service=service,
+                start=window_start,
+                end=window_end,
+                window_seconds=window_seconds,
+                settings=settings,
+                registry=smoke_registry,
             ),
         )
         for evaluation in evaluations:

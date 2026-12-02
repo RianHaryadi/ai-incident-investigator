@@ -208,7 +208,7 @@ def test_detection_endpoint_accepts_empty_body_and_is_idempotent(client, db) -> 
     assert first_body["incidents_created"] == 1
     assert first_body["incidents_updated"] == 0
     assert first_body["evaluated_services"] == 1
-    assert first_body["evaluated_rules"] == 4
+    assert first_body["evaluated_rules"] == 5
 
     second = client.post("/api/v1/detection/run", json=params)
     assert second.status_code == 200
@@ -228,7 +228,7 @@ def test_detection_endpoint_accepts_no_body(client, db) -> None:
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["evaluated_services"] == 1
-    assert body["evaluated_rules"] == 4
+    assert body["evaluated_rules"] == 5
     assert body["incidents_created"] == 0
 
 

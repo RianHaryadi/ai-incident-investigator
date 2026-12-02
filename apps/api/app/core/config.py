@@ -204,6 +204,13 @@ class Settings(BaseSettings):
     )
     detection_deploy_regression_severity: Severity = Severity.ERROR
 
+    # --- Smoke check detection (SMOKE-4) --------------------------------
+    # The severity of a smoke failure depends on the service tier, which comes
+    # from the smoke registry (not from this file), so both tiers get their own
+    # setting here. The tier itself selects interval and failure threshold.
+    detection_smoke_critical_severity: Severity = Severity.ERROR
+    detection_smoke_standard_severity: Severity = Severity.WARNING
+
     # Auto-resolve: consecutive not_triggered runs before an active incident
     # is resolved automatically (0 disables).
     detection_auto_resolve_clears: int = Field(default=3, ge=0)
