@@ -237,6 +237,22 @@ class Settings(BaseSettings):
     # Off by default: an LLM call per incident costs money.
     investigation_auto_trigger: bool = False
 
+    # --- Smoke monitoring (post-deploy probes) ----------------------------
+    # The registry (config/services.yaml) declares which services are probed;
+    # these settings decide how often and when a failure becomes an incident.
+    # Tier decides which pair applies: critical uses the critical_* values,
+    # standard uses the standard_* ones.
+    smoke_registry_path: str = "config/services.yaml"
+    smoke_critical_interval_seconds: int = Field(default=60, gt=0)
+    smoke_critical_failure_threshold: int = Field(default=2, ge=1)
+    smoke_standard_interval_seconds: int = Field(default=300, gt=0)
+    smoke_standard_failure_threshold: int = Field(default=3, ge=1)
+    # Retries inside one probe before the check counts as failed.
+    smoke_retries: int = Field(default=2, ge=0, le=10)
+    smoke_retry_delay_seconds: float = Field(default=1.0, ge=0, le=30)
+    # A heartbeat older than this is treated as "the runner stopped".
+    smoke_heartbeat_stale_seconds: int = Field(default=900, gt=0)
+
     @model_validator(mode="after")
     def _enforce_production_safety(self) -> "Settings":
         """Fail fast when the deployment claims to be production.

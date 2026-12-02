@@ -30,6 +30,10 @@ COPY apps/api/alembic.ini ./alembic.ini
 # scripts.run_scheduler`); nothing else from scripts/ ships in the image.
 COPY scripts/run_scheduler.py scripts/__init__.py ./scripts/
 
+# The smoke monitoring registry: the list of deployed services and their
+# probes. The runner reads it at start-up.
+COPY config ./config
+
 RUN chown -R app:app /app
 
 USER app
