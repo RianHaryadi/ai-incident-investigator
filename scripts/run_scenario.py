@@ -34,15 +34,19 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import math
 import os
 import random
+import re
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
@@ -53,6 +57,37 @@ MAX_REQUESTS = 100_000
 
 SCENARIOS_DIR = Path(__file__).resolve().parents[1] / "scenarios"
 
+# A scenario id becomes a file name, so it is restricted to characters that
+# cannot escape the scenarios directory. The resolved path is checked again
+# below; the allowlist is the first, cheap gate.
+SCENARIO_ID_PATTERN = re.compile(r"^[a-z0-9_]+$")
+
+# The synthetic identity of the bad_deploy scenario. It must match the
+# registry entry in scenarios/bad_deploy.yaml exactly: the scenario never
+# probes a real service.
+SYNTHETIC_SERVICE_NAME = "smoke-bad-deploy-demo"
+SYNTHETIC_ENVIRONMENT = "demo"
+
+# The collector that receives the ticket webhook. `--verify` needs it to
+# prove the ticket lifecycle actually happened.
+DEFAULT_COLLECTOR_URL = "http://alert-collector:8099"
+COLLECTOR_URL_ENV = "SCENARIO_COLLECTOR_URL"
+
+# Upper bound for the auto-resolve threshold the runner is willing to drive.
+# Settings allows any non-negative value; an unbounded value would mean an
+# unbounded number of detection runs.
+MAX_AUTO_RESOLVE_CLEARS = 10
+
+# Overall deadline for one verification run.
+VERIFY_TIMEOUT_SECONDS = 120.0
+COLLECTOR_TIMEOUT_SECONDS = 10.0
+# Upper bound on the collector events one verification inspects.
+MAX_COLLECTOR_EVENTS = 500
+# The collector reports how many stored lines it could not parse.
+SKIPPED_EVENTS_HEADER = "X-Skipped-Events"
+# A base-10 non-negative integer: "0", "12". Nothing else is accepted.
+SKIPPED_EVENTS_PATTERN = re.compile(r"^[0-9]+$")
+
 # Metric contract (docs/metric-taxonomy.md, FROZEN). Used only to validate the
 # generated data; the API itself does not enforce metric names.
 METRIC_UNITS = {
@@ -60,6 +95,7 @@ METRIC_UNITS = {
     "http_request_duration_ms": "ms",
     "db_pool_used": "connections",
     "db_pool_max": "connections",
+    "smoke_check_failed": "boolean",
 }
 
 
@@ -92,14 +128,112 @@ class GeneratedTelemetry:
     metrics: list[dict[str, Any]]
     deployments: list[dict[str, Any]]
     aggregates: dict[str, Any]
+    recovery_metrics: list[dict[str, Any]]
 
 
 # --- scenario loading -------------------------------------------------------
 
 
 def scenario_path(scenario_id: str, scenarios_dir: Path | None = None) -> Path:
-    directory = scenarios_dir or SCENARIOS_DIR
-    return directory / f"{scenario_id}.yaml"
+    """Resolve a scenario id to a file inside the scenarios directory.
+
+    The id is an allowlisted token and the resolved path must stay under the
+    scenarios directory, so no argument can read a YAML file elsewhere.
+    """
+
+    if not SCENARIO_ID_PATTERN.match(scenario_id):
+        raise ScenarioError(
+            f"invalid scenario id {scenario_id!r}: only [a-z0-9_] is allowed"
+        )
+    directory = (scenarios_dir or SCENARIOS_DIR).resolve()
+    path = (directory / f"{scenario_id}.yaml").resolve()
+    if path.parent != directory:
+        raise ScenarioError(
+            f"scenario id {scenario_id!r} escapes the scenarios directory"
+        )
+    return path
+
+
+def _local_only_base_url(base_url: str) -> None:
+    """Reject any base URL that is not local to this machine.
+
+    The scenario registry is parsed from a file an operator may edit, so it
+    must never be able to point the runner at a public or pilot host.
+    """
+
+    parts = urlsplit(base_url)
+    if parts.scheme not in ("http", "https"):
+        raise ScenarioError(
+            f"base_url must use http or https (got {parts.scheme!r})"
+        )
+    if parts.username or parts.password or "@" in parts.netloc:
+        raise ScenarioError("base_url must not contain userinfo")
+    host = (parts.hostname or "").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and address.is_loopback:
+        return
+    if host.endswith(".invalid"):
+        # Reserved TLD (RFC 2606): guaranteed never to resolve.
+        return
+    raise ScenarioError(
+        f"base_url must point at a local-only host "
+        f"(localhost, loopback, or a reserved .invalid name); got {host!r}"
+    )
+
+
+def _bad_deploy_registry(raw: dict[str, Any], path: Path) -> Any:
+    """Parse the bad_deploy registry through the real smoke registry loader.
+
+    The scenario file doubles as a local-only smoke registry, so it is
+    validated by the same models the API uses - including the mandatory
+    content assertion - instead of a hand-rolled subset.
+    """
+
+    try:
+        from app.smoke.registry import (
+            ServiceTier,
+            SmokeRegistryError,
+            parse_registry,
+        )
+    except ImportError:  # pragma: no cover - environment guard
+        raise ScenarioError(
+            "the smoke registry models are unavailable; run the scenario "
+            "through the API image"
+        ) from None
+
+    services = raw.get("services")
+    if not isinstance(services, list) or len(services) != 1:
+        raise ScenarioError("bad_deploy must declare exactly one local service")
+    try:
+        registry = parse_registry(
+            yaml.safe_dump({"services": services}, sort_keys=False),
+            source=str(path),
+        )
+    except SmokeRegistryError as exc:
+        raise ScenarioError(f"invalid smoke registry in {path}: {exc}") from None
+
+    service = registry.services[0]
+    if service.name != SYNTHETIC_SERVICE_NAME:
+        raise ScenarioError(
+            f"bad_deploy must declare the synthetic service "
+            f"{SYNTHETIC_SERVICE_NAME!r} (got {service.name!r})"
+        )
+    if service.environment != SYNTHETIC_ENVIRONMENT:
+        raise ScenarioError(
+            f"bad_deploy must declare the synthetic environment "
+            f"{SYNTHETIC_ENVIRONMENT!r} (got {service.environment!r})"
+        )
+    if service.tier is not ServiceTier.CRITICAL:
+        raise ScenarioError("bad_deploy must declare a critical tier")
+    if len(service.checks) != 1:
+        raise ScenarioError("bad_deploy must declare exactly one smoke check")
+    _local_only_base_url(service.base_url)
+    return service
 
 
 def load_scenario(
@@ -118,6 +252,40 @@ def load_scenario(
 
     if not isinstance(raw, dict):
         raise ScenarioError(f"{path} must contain a YAML mapping")
+
+    # bad_deploy doubles as a local-only smoke registry. Keeping the synthetic
+    # service in this scenario-owned file lets detection load the real tier and
+    # check contract without adding fake services to config/services.yaml.
+    if scenario_id == "bad_deploy" and "services" in raw:
+        service = _bad_deploy_registry(raw, path)
+        check = service.checks[0]
+        raw = {
+            "id": "bad_deploy",
+            "description": "Synthetic deployment followed by smoke failures and recovery",
+            "duration_seconds": 300,
+            "seed": 11,
+            "service": {
+                "name": service.name,
+                "environment": service.environment,
+            },
+            "ground_truth": {
+                "root_cause": "bad_deployment",
+                "affected_service": service.name,
+            },
+            "telemetry": {
+                "check": check.name,
+                "tier": service.tier.value,
+                "failure_count": 2,
+                "failure_reason": "bad_status",
+                "failure_status": 500,
+                "pass_status": 200,
+                "version": "bad-deploy-v2",
+            },
+            "expected": {
+                "incident_rule": "smoke_check_failed",
+                "evidence_types": ["metric", "deployment"],
+            },
+        }
 
     for key in ("id", "description", "duration_seconds", "ground_truth", "telemetry"):
         if key not in raw:
@@ -155,16 +323,35 @@ def load_scenario(
     telemetry = raw["telemetry"]
     if not isinstance(telemetry, dict):
         raise ScenarioError("telemetry must be a mapping")
-    for key in ("request_rate", "db_pool_max", "db_pool_used_ratio", "error_type"):
-        if key not in telemetry:
-            raise ScenarioError(f"telemetry.{key} is required")
-    if float(telemetry["request_rate"]) <= 0:
-        raise ScenarioError("telemetry.request_rate must be positive")
-    if float(telemetry["db_pool_max"]) <= 0:
-        raise ScenarioError("telemetry.db_pool_max must be positive")
-    ratio = float(telemetry["db_pool_used_ratio"])
-    if not 0 < ratio <= 1:
-        raise ScenarioError("telemetry.db_pool_used_ratio must be in (0, 1]")
+    if scenario_id == "bad_deploy":
+        required = (
+            "check",
+            "tier",
+            "failure_count",
+            "failure_reason",
+            "failure_status",
+            "pass_status",
+            "version",
+        )
+        for key in required:
+            if key not in telemetry:
+                raise ScenarioError(f"telemetry.{key} is required")
+        if telemetry["tier"] != "critical":
+            raise ScenarioError("bad_deploy telemetry.tier must be critical")
+        if telemetry["failure_count"] != 2:
+            raise ScenarioError("bad_deploy failure_count must match critical threshold 2")
+    else:
+        required = ("request_rate", "db_pool_max", "db_pool_used_ratio", "error_type")
+        for key in required:
+            if key not in telemetry:
+                raise ScenarioError(f"telemetry.{key} is required")
+        if float(telemetry["request_rate"]) <= 0:
+            raise ScenarioError("telemetry.request_rate must be positive")
+        if float(telemetry["db_pool_max"]) <= 0:
+            raise ScenarioError("telemetry.db_pool_max must be positive")
+        ratio = float(telemetry["db_pool_used_ratio"])
+        if not 0 < ratio <= 1:
+            raise ScenarioError("telemetry.db_pool_used_ratio must be in (0, 1]")
 
     seed = raw.get("seed")
     if seed is None:
@@ -253,6 +440,85 @@ def _pool_ratio(progress: float, peak_ratio: float) -> float:
     return 0.35 + (peak_ratio - 0.35) * max(0.0, min(1.0, progress))
 
 
+def _generate_bad_deploy(
+    scenario: Scenario,
+    *,
+    seed: int | None,
+    base_time: datetime,
+    duration_seconds: int | None,
+) -> GeneratedTelemetry:
+    if base_time.tzinfo is None:
+        raise ScenarioError("base_time must be timezone-aware (UTC)")
+    duration = duration_seconds or scenario.duration_seconds
+    if duration <= 0:
+        raise ScenarioError("duration_seconds must be a positive integer")
+    base_time = base_time.astimezone(timezone.utc).replace(microsecond=0)
+    window_from = base_time - timedelta(seconds=duration)
+    run_seed = scenario.seed if seed is None else seed
+    telemetry = scenario.telemetry
+    run_id = build_run_id(scenario.id, run_seed, base_time)
+    deployed_at = window_from + timedelta(seconds=30)
+    failure_start = deployed_at + timedelta(seconds=60)
+    recovery_at = base_time - timedelta(seconds=30)
+    common = {
+        "service_name": scenario.service_name,
+        "environment": scenario.environment,
+        "metric_name": "smoke_check_failed",
+        "unit": METRIC_UNITS["smoke_check_failed"],
+    }
+    failures = [
+        {
+            **common,
+            "value": 1,
+            "recorded_at": _iso(failure_start + timedelta(seconds=30 * index)),
+            "labels": {
+                "check": str(telemetry["check"]),
+                "status_code": str(telemetry["failure_status"]),
+                "duration_ms": "12",
+                "reason": str(telemetry["failure_reason"]),
+            },
+        }
+        for index in range(int(telemetry["failure_count"]))
+    ]
+    recovery = {
+        **common,
+        "value": 0,
+        "recorded_at": _iso(recovery_at),
+        "labels": {
+            "check": str(telemetry["check"]),
+            "status_code": str(telemetry["pass_status"]),
+            "duration_ms": "8",
+            "reason": "",
+        },
+    }
+    deployment = {
+        "service_name": scenario.service_name,
+        "environment": scenario.environment,
+        "version": str(telemetry["version"]),
+        "deployed_at": _iso(deployed_at),
+        "metadata": {"source": "scenario", "scenario": scenario.id, "run_id": run_id},
+    }
+    return GeneratedTelemetry(
+        scenario=scenario,
+        seed=run_seed,
+        base_time=base_time,
+        window_from=window_from,
+        window_to=base_time,
+        run_id=run_id,
+        logs=[],
+        metrics=failures,
+        deployments=[deployment],
+        aggregates={
+            "metric_points": len(failures),
+            "log_events": 0,
+            "deployment_events": 1,
+            "failure_count": len(failures),
+            "recovery_metric_points": 1,
+        },
+        recovery_metrics=[recovery],
+    )
+
+
 def generate_telemetry(
     scenario: Scenario,
     *,
@@ -267,6 +533,13 @@ def generate_telemetry(
     ``[base_time - duration, base_time]`` (both bounds inclusive).
     """
 
+    if scenario.id == "bad_deploy":
+        return _generate_bad_deploy(
+            scenario,
+            seed=seed,
+            base_time=base_time,
+            duration_seconds=duration_seconds,
+        )
     if base_time.tzinfo is None:
         raise ScenarioError("base_time must be timezone-aware (UTC)")
 
@@ -460,6 +733,7 @@ def generate_telemetry(
         metrics=metrics,
         deployments=[],
         aggregates=aggregates,
+        recovery_metrics=[],
     )
 
 
@@ -525,6 +799,25 @@ def _ingest_batch(
     }
 
 
+def ingest_metrics(
+    client: Any,
+    metrics: Sequence[dict[str, Any]],
+    *,
+    api_url: str = DEFAULT_API_URL,
+    batch_max: int = DEFAULT_BATCH_MAX,
+    ingest_key: str | None = None,
+) -> dict[str, Any]:
+    headers = {"X-Ingest-Key": ingest_key} if ingest_key else None
+    return _ingest_batch(
+        client,
+        f"{api_url.rstrip('/')}/api/v1/telemetry/metrics",
+        "points",
+        metrics,
+        batch_max,
+        headers=headers,
+    )
+
+
 def ingest(
     client: Any,
     generated: GeneratedTelemetry,
@@ -554,13 +847,12 @@ def ingest(
         batch_max,
         headers=headers,
     )
-    metric_summary = _ingest_batch(
+    metric_summary = ingest_metrics(
         client,
-        f"{base}/api/v1/telemetry/metrics",
-        "points",
         generated.metrics,
-        batch_max,
-        headers=headers,
+        api_url=base,
+        batch_max=batch_max,
+        ingest_key=ingest_key,
     )
 
     deployment_summary: dict[str, Any] = {
@@ -588,6 +880,288 @@ def ingest(
 
 
 # --- cleanup ----------------------------------------------------------------
+
+
+def _operator_headers() -> dict[str, str] | None:
+    key = os.environ.get("OPERATOR_API_KEY", "").strip()
+    return {"X-Operator-Key": key} if key else None
+
+
+def _resolve_collector_url(explicit: str | None = None) -> str | None:
+    """Base URL of the local collector that receives the ticket webhook."""
+
+    value = (explicit or "").strip() or os.environ.get(COLLECTOR_URL_ENV, "").strip()
+    return value.rstrip("/") or None
+
+
+def _require_collector_url(explicit: str | None = None) -> str:
+    url = _resolve_collector_url(explicit)
+    if not url:
+        raise ScenarioError(
+            "--verify requires the collector URL: pass --collector-url or set "
+            f"{COLLECTOR_URL_ENV}"
+        )
+    return url
+
+
+def _auto_resolve_threshold() -> int:
+    """Number of clear detection runs the runner drives.
+
+    The value comes from the API settings - the same source the API uses -
+    so the runner and the API cannot disagree. The upper bound keeps the
+    verification loop finite.
+    """
+
+    try:
+        from app.core.config import get_settings
+    except ImportError:  # pragma: no cover - environment guard
+        raise ScenarioError(
+            "the API settings are unavailable; run the scenario through the "
+            "API image"
+        ) from None
+    except Exception as exc:  # pragma: no cover - defensive
+        raise ScenarioError(f"the API settings could not be read: {exc}") from None
+    threshold = int(get_settings().detection_auto_resolve_clears)
+    if threshold < 1 or threshold > MAX_AUTO_RESOLVE_CLEARS:
+        raise ScenarioError(
+            f"detection_auto_resolve_clears must be between 1 and "
+            f"{MAX_AUTO_RESOLVE_CLEARS} (got {threshold})"
+        )
+    return threshold
+
+
+def _check_skipped_events(response: httpx.Response) -> None:
+    """Fail closed when the collector skipped corrupt events.
+
+    The collector reports how many stored lines it could not parse through
+    the ``X-Skipped-Events`` header. A non-zero count means the event history
+    is incomplete, so the body cannot be trusted: a missing event would look
+    like a clean ticket lifecycle. A missing header means zero, for
+    compatibility with a collector that does not report the count.
+    """
+
+    raw = response.headers.get(SKIPPED_EVENTS_HEADER)
+    if raw is None:
+        return
+    text = raw.strip()
+    if not SKIPPED_EVENTS_PATTERN.match(text):
+        raise ScenarioError(
+            f"collector returned a malformed {SKIPPED_EVENTS_HEADER} header "
+            f"({raw!r}): the event store may be corrupt"
+        )
+    skipped = int(text)
+    if skipped:
+        raise ScenarioError(
+            f"collector skipped {skipped} corrupt event(s): the ticket "
+            "history is incomplete"
+        )
+
+
+def _collector_events(
+    collector_url: str,
+    *,
+    collector_client: Any | None = None,
+    timeout: float = COLLECTOR_TIMEOUT_SECONDS,
+) -> list[dict[str, Any]]:
+    """Read the ticket events the collector recorded.
+
+    The response is bounded: only the last ``MAX_COLLECTOR_EVENTS`` events are
+    considered, so a collector with a long history cannot grow the request
+    without limit.
+    """
+
+    url = f"{collector_url.rstrip('/')}/events"
+    try:
+        if collector_client is None:
+            with httpx.Client(timeout=timeout) as own_client:
+                response = own_client.get(url)
+        else:
+            response = collector_client.get(url)
+    except httpx.HTTPError as exc:
+        raise ScenarioError(f"collector GET {url} failed: {exc}") from None
+
+    if response.status_code != 200:
+        raise ScenarioError(
+            f"collector GET {url} returned HTTP {response.status_code}"
+        )
+    _check_skipped_events(response)
+    try:
+        body = response.json()
+    except ValueError:
+        raise ScenarioError(f"collector GET {url} returned a non-JSON body") from None
+    if not isinstance(body, dict) or not isinstance(body.get("events"), list):
+        raise ScenarioError(
+            f"collector GET {url} must return {{'events': [...]}}"
+        )
+    events = [item for item in body["events"] if isinstance(item, dict)]
+    return events[-MAX_COLLECTOR_EVENTS:]
+
+
+def _verify_ticket_events(
+    events: list[dict[str, Any]], incident_id: str
+) -> list[dict[str, Any]]:
+    """Check the ticket lifecycle the collector recorded for one incident."""
+
+    related = [
+        event
+        for event in events
+        if str(event.get("incident_id") or "") == str(incident_id)
+    ]
+    if not related:
+        raise ScenarioError(
+            f"the collector recorded no ticket events for incident {incident_id}"
+        )
+
+    names = [str(event.get("event") or "") for event in related]
+    if names.count("create") != 1:
+        raise ScenarioError(
+            f"the collector recorded {names.count('create')} create events for "
+            f"incident {incident_id}, expected exactly one"
+        )
+    if names.count("resolve") < 1:
+        raise ScenarioError(
+            f"the collector recorded no resolve event for incident {incident_id}"
+        )
+    if names[0] != "create":
+        raise ScenarioError(
+            f"the first ticket event for incident {incident_id} is {names[0]!r}, "
+            "expected 'create'"
+        )
+    if names[-1] != "resolve":
+        raise ScenarioError(
+            f"the last ticket event for incident {incident_id} is {names[-1]!r}, "
+            "expected 'resolve'"
+        )
+
+    keys = {str(event.get("idempotency_key") or "") for event in related}
+    if len(keys) != 1 or not next(iter(keys)):
+        raise ScenarioError(
+            f"the ticket events for incident {incident_id} do not share one "
+            "non-empty idempotency_key"
+        )
+    return related
+
+
+def verify_bad_deploy(
+    client: Any,
+    generated: GeneratedTelemetry,
+    *,
+    api_url: str,
+    ingest_key: str | None,
+    collector_url: str | None = None,
+    collector_client: Any | None = None,
+) -> dict[str, Any]:
+    """Prove the whole bad_deploy path end to end.
+
+    The verification only succeeds when the API produced a deployment-backed
+    investigation, the incident was linked to a ticket, and the collector
+    recorded exactly one create and at least one resolve for that incident.
+    """
+
+    if generated.scenario.id != "bad_deploy":
+        raise ScenarioError("--verify is only supported for bad_deploy")
+    base = api_url.rstrip("/")
+    collector = _require_collector_url(collector_url)
+    threshold = _auto_resolve_threshold()
+    started = time.monotonic()
+
+    def check_deadline() -> None:
+        if time.monotonic() - started > VERIFY_TIMEOUT_SECONDS:
+            raise ScenarioError(
+                f"verification exceeded {VERIFY_TIMEOUT_SECONDS:.0f}s"
+            )
+
+    detection_body = {
+        "service_name": generated.scenario.service_name,
+        "environment": generated.scenario.environment,
+        "from": _iso(generated.window_from),
+        "to": generated.metrics[-1]["recorded_at"],
+    }
+    detected, _ = _post_json(
+        client,
+        f"{base}/api/v1/detection/run",
+        detection_body,
+        headers=_operator_headers(),
+    )
+    smoke = next(
+        (item for item in detected.get("results", []) if item.get("rule") == "smoke_check_failed"),
+        None,
+    )
+    if smoke is None or smoke.get("action") != "created" or not smoke.get("incident_id"):
+        raise ScenarioError(f"bad_deploy did not create smoke incident: {smoke}")
+    incident_id = smoke["incident_id"]
+    investigation, _ = _post_json(
+        client,
+        f"{base}/api/v1/incidents/{incident_id}/investigations",
+        {},
+        expected_status=202,
+        headers=_operator_headers(),
+    )
+    detail_url = f"{base}/api/v1/investigations/{investigation['id']}"
+    detail: dict[str, Any] = {}
+    while True:
+        response = client.get(detail_url)
+        if response.status_code != 200:
+            raise ScenarioError(f"GET {detail_url} returned HTTP {response.status_code}")
+        detail = response.json()
+        if detail.get("status") in ("completed", "failed"):
+            break
+        check_deadline()
+        time.sleep(0.2)
+    if detail.get("status") != "completed":
+        raise ScenarioError(f"mock investigation failed: {detail.get('error_code')}")
+    evidence = detail.get("evidence") or []
+    if not any(item.get("type") == "deployment" for item in evidence):
+        raise ScenarioError(
+            "the investigation carries no deployment evidence: the bad deploy "
+            "was not correlated with the incident"
+        )
+    ingest_metrics(
+        client,
+        generated.recovery_metrics,
+        api_url=base,
+        ingest_key=ingest_key,
+    )
+    clear_body = {**detection_body, "to": _iso(generated.window_to)}
+    clear_result = None
+    for _ in range(threshold):
+        check_deadline()
+        clear_result, _ = _post_json(
+            client,
+            f"{base}/api/v1/detection/run",
+            clear_body,
+            headers=_operator_headers(),
+        )
+    resolved = next(
+        (item for item in clear_result.get("results", []) if item.get("rule") == "smoke_check_failed"),
+        None,
+    )
+    if resolved is None or resolved.get("action") != "auto_resolved":
+        raise ScenarioError(f"bad_deploy did not auto-resolve: {resolved}")
+    incident_response = client.get(f"{base}/api/v1/incidents/{incident_id}")
+    if incident_response.status_code != 200:
+        raise ScenarioError("resolved incident could not be read")
+    incident = incident_response.json()
+    if incident.get("status") != "resolved":
+        raise ScenarioError(f"incident status is {incident.get('status')!r}, expected resolved")
+    ticket_id = incident.get("ticket_id")
+    if not isinstance(ticket_id, str) or not ticket_id.strip():
+        raise ScenarioError(
+            f"incident {incident_id} has no ticket_id: the ticket provider "
+            "did not deliver a ticket"
+        )
+
+    events = _collector_events(collector, collector_client=collector_client)
+    related = _verify_ticket_events(events, incident_id)
+
+    return {
+        "incident_id": incident_id,
+        "investigation_id": investigation["id"],
+        "ticket_id": ticket_id,
+        "clear_cycles": threshold,
+        "ticket_events": len(related),
+        "status": "resolved",
+    }
 
 
 def cleanup_run(
@@ -763,6 +1337,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="delete this run's telemetry rows (requires explicit --base-time)",
     )
     parser.add_argument("--report", default=None, help="write the JSON summary here")
+    parser.add_argument("--verify", action="store_true", help="run bad_deploy API E2E after ingest")
+    parser.add_argument(
+        "--collector-url",
+        default=(os.environ.get(COLLECTOR_URL_ENV) or "").strip().rstrip("/") or None,
+        help=(
+            "base URL of the local ticket collector (default: env "
+            f"{COLLECTOR_URL_ENV}); required for --verify"
+        ),
+    )
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout")
     parser.add_argument(
         "--ingest-key",
@@ -789,6 +1372,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
     try:
+        # The collector URL is a runtime requirement, not a parser requirement:
+        # the parser must stay usable for --dry-run and for the old scenario.
+        # The check runs before any HTTP call, so a missing URL fails fast.
+        collector_url = (
+            _require_collector_url(args.collector_url) if args.verify else None
+        )
+
         scenario = load_scenario(args.scenario)
 
         if args.cleanup and args.base_time is None:
@@ -851,9 +1441,22 @@ def main(argv: list[str] | None = None) -> int:
                     api_url=args.api_url,
                     ingest_key=ingest_key,
                 )
+                verification = (
+                    verify_bad_deploy(
+                        client,
+                        generated,
+                        api_url=args.api_url,
+                        ingest_key=ingest_key,
+                        collector_url=collector_url,
+                    )
+                    if args.verify
+                    else None
+                )
             summary = _build_summary(
                 generated, ingest_summary=ingest_summary, dry_run=False
             )
+            if verification is not None:
+                summary["verification"] = verification
 
         if args.report:
             _write_report(args.report, summary)

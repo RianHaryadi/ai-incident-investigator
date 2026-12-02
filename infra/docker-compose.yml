@@ -22,6 +22,7 @@ services:
     # compose network.
 
   api:
+    image: ai-incident-investigator-api
     build:
       context: ..
       dockerfile: infra/docker/api.Dockerfile
@@ -68,6 +69,54 @@ services:
       # Local LLM gateway (9router) - see LLM_BASE_URL in .env.
       9r-local:
 
+  # Local-only API for the deterministic bad_deploy E2E. It never probes the
+  # pilot registry and never publishes a host port.
+  scenario-api:
+    profiles:
+      - scenario
+    image: ai-incident-investigator-scenario-api
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+    env_file:
+      - ../.env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://incident:devpassword@db:5432/incident_db}
+      INGEST_API_KEY: ${INGEST_API_KEY:-}
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:-}
+      SMOKE_REGISTRY_PATH: /app/scenarios/bad_deploy.yaml
+      TICKET_PROVIDER: webhook
+      TICKET_WEBHOOK_URL: http://alert-collector:8099/tickets
+      TICKET_WEBHOOK_AUTH_HEADER: ""
+      TICKET_WEBHOOK_AUTH_VALUE: ""
+      LLM_PROVIDER: mock
+      LLM_MODEL: mock-model
+      LLM_MOCK_MODE: valid
+      INVESTIGATION_AUTO_TRIGGER: "false"
+      ALERT_TELEGRAM_BOT_TOKEN: ""
+      ALERT_TELEGRAM_CHAT_ID: ""
+      ALERT_WEBHOOK_URL: ""
+    depends_on:
+      db:
+        condition: service_healthy
+      alert-collector:
+        condition: service_healthy
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5).status==200 else 1)",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    networks:
+      default:
+
   # Dashboard web (React SPA). Serves the built frontend and proxies /api/
   # to the backend, so the browser only ever talks to one origin.
   web:
@@ -85,13 +134,38 @@ services:
 
   # Local alert collector: receives the investigator webhooks so alerts can
   # be verified without a Telegram chat. Local use only.
+  #
+  # It carries its own build definition (same Dockerfile and context as the
+  # api) so `docker compose build alert-collector` works from a clean
+  # checkout and does not rely on a pre-existing local image tag or on the
+  # api service having been built first. The image runs as uid 10001 and
+  # ships an app-owned /var/lib/investigator-smoke, which is what the named
+  # volume below is initialised from.
   alert-collector:
-    image: ai-incident-investigator-api
+    image: ai-incident-investigator-alert-collector
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
     container_name: ai-incident-investigator-alert-collector
     restart: unless-stopped
-    command: ["python", "-m", "scripts.alert_collector", "--port", "8099", "--out", "/tmp/alerts.jsonl"]
+    profiles:
+      - scenario
+    command: ["python", "-m", "scripts.alert_collector", "--port", "8099", "--out", "/var/lib/investigator-smoke/tickets.jsonl"]
     ports:
       - "${ALERT_PORT:-8013}:8099"
+    volumes:
+      - alert_collector_data:/var/lib/investigator-smoke
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8099/health',timeout=3).status==200 else 1)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 6
     networks:
       default:
       investigator:
@@ -143,6 +217,7 @@ services:
 volumes:
   postgres_data:
   smoke_version_state:
+  alert_collector_data:
 
 networks:
   # Shared with the app stacks that forward telemetry here (e.g. growvia-dev).

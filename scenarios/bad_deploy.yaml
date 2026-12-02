@@ -1,0 +1,14 @@
+# Synthetic local-only registry and deterministic bad_deploy scenario source.
+# Never point the smoke runner at this URL; the scenario injects telemetry.
+services:
+  - name: smoke-bad-deploy-demo
+    environment: demo
+    type: api
+    tier: critical
+    owner: local-demo
+    base_url: http://bad-deploy.invalid
+    checks:
+      - name: api-health
+        path: /health
+        expect_json:
+          status: ok

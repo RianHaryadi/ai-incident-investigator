@@ -17,7 +17,11 @@ from app.providers.llm.base import (
 from app.providers.llm.mock import MockInvestigationProvider
 
 
-def _request(evidence_ids: list[str] | None = None) -> InvestigationRequest:
+def _request(
+    evidence_ids: list[str] | None = None,
+    *,
+    rule_id: str = "error_rate_spike",
+) -> InvestigationRequest:
     ids = evidence_ids or ["ev-1", "ev-2"]
     return InvestigationRequest(
         incident=IncidentInput(
@@ -25,7 +29,7 @@ def _request(evidence_ids: list[str] | None = None) -> InvestigationRequest:
             title="Elevated API error rate",
             severity="critical",
             status="open",
-            rule_id="error_rate_spike",
+            rule_id=rule_id,
             service_name="checkout-api",
             environment="demo",
             started_at="2026-10-23T12:00:00Z",
@@ -78,6 +82,16 @@ def test_mock_valid_only_cites_supplied_evidence() -> None:
         for evidence_id in hypothesis[key]
     }
     assert cited <= {"ev-1", "ev-2"}
+
+
+def test_mock_smoke_failure_has_meaningful_deterministic_cause() -> None:
+    payload = json.loads(
+        MockInvestigationProvider("valid")
+        .investigate(_request(rule_id="smoke_check_failed"))
+        .content
+    )
+
+    assert payload["hypotheses"][0]["cause"] == "deployment_failed_smoke_checks"
 
 
 def test_mock_insufficient_evidence_has_no_hypotheses() -> None:

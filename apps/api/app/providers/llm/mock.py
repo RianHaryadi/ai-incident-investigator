@@ -57,6 +57,8 @@ def _cause_for_rule(rule_id: str) -> str:
         return "downstream_latency_or_saturation"
     if rule_id == "deploy_regression":
         return "deployment_introduced_regression"
+    if rule_id == "smoke_check_failed":
+        return "deployment_failed_smoke_checks"
     return "unclassified_service_degradation"
 
 

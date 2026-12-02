@@ -275,7 +275,28 @@ INVESTIGATION_AUTO_TRIGGER=true
 
 Default `false` karena setiap investigation adalah satu panggilan LLM.
 
-### Scenario demo `db_pool_exhaustion`
+### Smoke monitoring dan ticket lokal
+
+`config/services.yaml` adalah registry layanan nyata. Setiap check wajib punya
+assertion body (`expect_json` atau `expect_contains`), bukan status HTTP saja;
+lihat TODO pilot di YAML sebelum mengganti endpoint. Tier `critical` memakai
+interval/threshold default 60 detik/2 kegagalan berturut-turut, `standard`
+300 detik/3. Atur lewat `SMOKE_*` di `.env`.
+
+Untuk verifikasi lokal ticket tanpa Telegram/provider eksternal:
+
+```bash
+TICKET_PROVIDER=webhook
+TICKET_WEBHOOK_URL=http://alert-collector:8099/tickets
+SCENARIO_COLLECTOR_URL=http://alert-collector:8099
+LLM_PROVIDER=mock
+LLM_MODEL=mock-model
+```
+
+Collector hanya ada di Compose lokal. Health: `http://localhost:8013/health`;
+event: `http://localhost:8013/events`. Production tetap tanpa collector.
+
+### Scenario demo `db_pool_exhaustion` dan `bad_deploy`
 
 `scripts/run_scenario.py` mengisi telemetry skenario secara deterministik lewat
 HTTP API, lalu detection bisa dijalankan pada window yang sama.
@@ -291,6 +312,26 @@ docker compose -f infra/docker-compose.yml run --rm api \
   python -m scripts.run_scenario db_pool_exhaustion \
   --api-url http://api:8000 --base-time 2026-10-22T23:00:00Z --cleanup
 ```
+
+`bad_deploy` memakai service sintetis dari `scenarios/bad_deploy.yaml` (juga
+registry lokal untuk detection), membuat deployment + 2 kegagalan smoke,
+menjalankan pipeline nyata sampai ticket/investigation/auto-resolve pada test
+E2E. Prasyarat hanya Docker; target menyalakan DB + collector, menjalankan
+migration, build/wait API lokal khusus, lalu verifikasi penuh:
+
+```bash
+BASE_TIME=2025-12-03T12:00:00Z make bad-deploy
+make bad-deploy-down  # hapus scenario-api + collector; volume DB tetap ada
+# cleanup telemetry/deployment saja; incident/investigation/ticket tetap audit history
+SCENARIO=bad_deploy BASE_TIME=2025-12-03T12:00:00Z make scenario-cleanup
+```
+
+`bad-deploy` memakai `scenario-api` profile lokal dengan registry sintetis
+`scenarios/bad_deploy.yaml`, mock LLM, ticket collector internal, dan tanpa host
+port. Target tidak memakai API normal, pilot URL, atau deploy production.
+Collector URL tetap `http://alert-collector:8099` di jaringan Compose.
+Cleanup dibatasi service sintetis + environment + window eksplisit, tetapi tidak
+menghapus incident/investigation/ticket/service. Jangan pakai identitas service nyata.
 
 Jika menjalankan runner dari host (bukan container), install dependency backend
 lebih dulu (`pip install -e 'apps/api[dev]'`) lalu arahkan `--api-url` ke
@@ -430,8 +471,9 @@ make test-web       # vitest satu kali
 make build-web      # tsc + vite build
 make install-web    # npm ci
 make shell-api      # shell di container api
-make scenario       # isi telemetry db_pool_exhaustion (BASE_TIME=... opsional)
-make scenario-cleanup BASE_TIME=2026-10-22T23:00:00Z
+make scenario SCENARIO=db_pool_exhaustion  # BASE_TIME opsional
+make bad-deploy BASE_TIME=2026-12-03T12:00:00Z
+make scenario-cleanup SCENARIO=bad_deploy BASE_TIME=2026-12-03T12:00:00Z
 ```
 
 ## Struktur

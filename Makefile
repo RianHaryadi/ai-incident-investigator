@@ -7,7 +7,18 @@ WEB := apps/web
 
 .DEFAULT_GOAL := help
 
-.PHONY: help env config build up down migrate logs ps test test-api test-api-file test-eval eval test-web build-web install-web shell-api clean-web scenario scenario-cleanup
+SCENARIO ?= db_pool_exhaustion
+BASE_TIME ?=
+override export SCENARIO := $(value SCENARIO)
+override export BASE_TIME := $(value BASE_TIME)
+
+ifneq ($(filter scenario scenario-cleanup bad-deploy,$(MAKECMDGOALS)),)
+ifeq ($(filter $(value SCENARIO),db_pool_exhaustion bad_deploy),)
+$(error SCENARIO must be one of: db_pool_exhaustion, bad_deploy)
+endif
+endif
+
+.PHONY: help env config build up down migrate logs ps test test-api test-api-file test-eval eval test-web build-web install-web shell-api clean-web validate-scenario-args validate-cleanup-args scenario scenario-cleanup bad-deploy bad-deploy-down
 
 help:
 	@echo "AI Incident Investigator — common commands"
@@ -28,8 +39,10 @@ help:
 	@echo "  make test-web       Run Vitest once on the host"
 	@echo "  make build-web      Type-check and build the React app"
 	@echo "  make shell-api      Open a shell in the api container"
-	@echo "  make scenario       Ingest db_pool_exhaustion telemetry (BASE_TIME=... optional)"
-	@echo "  make scenario-cleanup BASE_TIME=2026-10-22T23:00:00Z"
+	@echo "  make scenario       Ingest SCENARIO=db_pool_exhaustion (BASE_TIME=... optional)"
+	@echo "  make bad-deploy BASE_TIME=2025-12-03T12:00:00Z"
+	@echo "  make bad-deploy-down  Stop/remove local scenario API + collector"
+	@echo "  make scenario-cleanup SCENARIO=... BASE_TIME=..."
 
 env:
 	@test -f .env || cp .env.example .env
@@ -91,12 +104,34 @@ install-web:
 shell-api: env
 	$(COMPOSE) run --rm --no-deps api bash
 
-scenario: env
-	$(COMPOSE) run --rm --no-deps api python -m scripts.run_scenario db_pool_exhaustion --api-url http://api:8000 $(if $(BASE_TIME),--base-time $(BASE_TIME),)
+validate-scenario-args:
+	@case "$$SCENARIO" in db_pool_exhaustion|bad_deploy) ;; *) echo "SCENARIO must be one of: db_pool_exhaustion, bad_deploy" >&2; exit 2;; esac
+	@if [ -n "$$BASE_TIME" ]; then python -c 'import datetime,os; value=os.environ["BASE_TIME"]; parsed=datetime.datetime.fromisoformat(value.replace("Z", "+00:00")); assert parsed.tzinfo is not None' || { echo "BASE_TIME must be timezone-aware ISO-8601" >&2; exit 2; }; fi
 
-scenario-cleanup: env
-	@test -n "$(BASE_TIME)" || (echo "Usage: BASE_TIME=2026-10-22T23:00:00Z make scenario-cleanup" && exit 1)
-	$(COMPOSE) run --rm --no-deps api python -m scripts.run_scenario db_pool_exhaustion --api-url http://api:8000 --base-time $(BASE_TIME) --cleanup
+validate-cleanup-args: validate-scenario-args
+	@test -n "$$BASE_TIME" || { echo "BASE_TIME is required" >&2; exit 2; }
+
+scenario: env validate-scenario-args
+	@if [ -n "$$BASE_TIME" ]; then \
+		$(COMPOSE) run --rm --no-deps api python -m scripts.run_scenario "$$SCENARIO" --api-url http://api:8000 --base-time "$$BASE_TIME"; \
+	else \
+		$(COMPOSE) run --rm --no-deps api python -m scripts.run_scenario "$$SCENARIO" --api-url http://api:8000; \
+	fi
+
+bad-deploy: env
+	@test -n "$$BASE_TIME" || { echo "Usage: BASE_TIME=2025-12-03T12:00:00Z make bad-deploy" >&2; exit 2; }
+	@$(MAKE) --no-print-directory validate-cleanup-args SCENARIO=bad_deploy BASE_TIME="$$BASE_TIME"
+	$(COMPOSE) --profile scenario build scenario-api alert-collector
+	$(COMPOSE) --profile scenario up -d db alert-collector
+	$(COMPOSE) --profile scenario run --rm scenario-api alembic upgrade head
+	$(COMPOSE) --profile scenario up -d --build --wait scenario-api
+	$(COMPOSE) --profile scenario run --rm --no-deps scenario-api python -m scripts.run_scenario bad_deploy --api-url http://scenario-api:8000 --base-time "$$BASE_TIME" --verify --collector-url http://alert-collector:8099
+
+bad-deploy-down:
+	$(COMPOSE) --profile scenario rm -f -s scenario-api alert-collector
+
+scenario-cleanup: env validate-cleanup-args
+	$(COMPOSE) run --rm --no-deps api python -m scripts.run_scenario "$$SCENARIO" --api-url http://api:8000 --base-time "$$BASE_TIME" --cleanup
 
 clean-web:
 	rm -rf $(WEB)/dist $(WEB)/coverage
