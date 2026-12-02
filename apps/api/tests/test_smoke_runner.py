@@ -1,0 +1,624 @@
+"""Smoke runner contract: scheduling, version policy, and the two API calls.
+
+The runner never touches the network here: every call goes through
+``httpx.MockTransport``.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+
+# The runner lives in ``scripts/`` at the repository root, which is not on the
+# test path. Locate it explicitly: the container image copies ``scripts/`` to
+# /app, the repository checkout keeps it next to ``apps/``.
+def _locate_repo_root() -> Path | None:
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "scripts" / "run_smoke.py").is_file():
+            return parent
+    return None
+
+
+_REPO_ROOT = _locate_repo_root()
+if _REPO_ROOT is not None and str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from scripts.run_smoke import (  # noqa: E402
+    DEFAULT_STATE_PATH,
+    DEPLOYMENTS_PATH,
+    METRICS_PATH,
+    handle_version,
+    load_smoke_settings,
+    parse_args,
+    post_deployment,
+    post_metrics,
+    run_cycle,
+    run_forever,
+)
+
+from app.core.config import Settings  # noqa: E402
+from app.smoke.probe import ProbeResult, VersionStore  # noqa: E402
+from app.smoke.registry import (  # noqa: E402
+    ServiceTier,
+    ServiceType,
+    SmokeCheck,
+    SmokeRegistry,
+    SmokeService,
+)
+
+
+REGISTRY_YAML = """
+services:
+  - name: demo-svc
+    environment: prod
+    type: api
+    tier: critical
+    owner: someone
+    base_url: https://demo.example
+    checks:
+      - name: health
+        path: /api/health
+        expect_json:
+          status: ok
+"""
+
+
+def make_registry() -> SmokeRegistry:
+    from app.smoke.registry import parse_registry
+
+    return parse_registry(REGISTRY_YAML)
+
+
+def make_service(tier: ServiceTier = ServiceTier.CRITICAL) -> SmokeService:
+    return SmokeService(
+        name="demo-svc",
+        environment="prod",
+        type=ServiceType.API,
+        tier=tier,
+        owner="someone",
+        base_url="https://demo.example",
+        checks=[
+            SmokeCheck(
+                name="health",
+                path="/api/health",
+                expect_json={"status": "ok"},
+                version_json_path="version",
+            )
+        ],
+    )
+
+
+def settings_for(**overrides) -> Settings:
+    values = {
+        "app_env": "local",
+        "smoke_critical_interval_seconds": 60,
+        "smoke_standard_interval_seconds": 300,
+        "smoke_retries": 0,
+        "smoke_retry_delay_seconds": 0.0,
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+class Recorder:
+    """Captures the requests the runner sends."""
+
+    def __init__(self, respond=None) -> None:
+        self.requests: list[httpx.Request] = []
+        self._respond = respond or (lambda request: httpx.Response(200, json={}))
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self._respond(request)
+
+    def client(self) -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(self.handler))
+
+    def bodies(self, path: str) -> list[dict]:
+        import json
+
+        return [
+            json.loads(request.content)
+            for request in self.requests
+            if request.url.path == path
+        ]
+
+    def probes(self) -> list[httpx.Request]:
+        """Only the probe calls, not the API calls the runner makes."""
+
+        return [
+            request
+            for request in self.requests
+            if request.url.host == "demo.example"
+        ]
+
+
+def test_post_metrics_sends_the_ingest_key_only_when_configured() -> None:
+    recorder = Recorder()
+    point = {
+        "service_name": "demo-svc",
+        "environment": "prod",
+        "metric_name": "smoke_check_failed",
+        "value": 1,
+        "unit": "boolean",
+        "recorded_at": "2026-12-02T10:00:00Z",
+        "labels": {},
+    }
+
+    with recorder.client() as client:
+        assert post_metrics(client, "http://api:8000", [point]) is True
+
+    request = recorder.requests[0]
+    assert request.url.path == METRICS_PATH
+    assert "X-Ingest-Key" not in request.headers
+    assert recorder.bodies(METRICS_PATH) == [{"points": [point]}]
+
+    recorder = Recorder()
+    with recorder.client() as client:
+        assert (
+            post_metrics(
+                client, "http://api:8000", [point], ingest_key="secret-value"
+            )
+            is True
+        )
+
+    assert recorder.requests[0].headers["X-Ingest-Key"] == "secret-value"
+
+
+def test_post_metrics_reports_a_rejection_without_raising() -> None:
+    recorder = Recorder(respond=lambda request: httpx.Response(503, text="nope"))
+
+    with recorder.client() as client:
+        assert post_metrics(client, "http://api:8000", [{"a": 1}]) is False
+
+
+def test_post_metrics_reports_a_transport_failure_without_raising() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    recorder = Recorder(respond=respond)
+
+    with recorder.client() as client:
+        assert post_metrics(client, "http://api:8000", [{"a": 1}]) is False
+
+
+def test_post_deployment_sends_the_documented_payload() -> None:
+    recorder = Recorder()
+    service = make_service()
+    moment = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+
+    with recorder.client() as client:
+        assert (
+            post_deployment(
+                client,
+                "http://api:8000",
+                service,
+                "1.2.3",
+                "1.2.2",
+                ingest_key="secret-value",
+                deployed_at=moment,
+            )
+            is True
+        )
+
+    request = recorder.requests[0]
+    assert request.url.path == DEPLOYMENTS_PATH
+    assert request.headers["X-Ingest-Key"] == "secret-value"
+    assert recorder.bodies(DEPLOYMENTS_PATH) == [
+        {
+            "service_name": "demo-svc",
+            "environment": "prod",
+            "version": "1.2.3",
+            "deployed_at": "2026-12-02T10:00:00Z",
+            "metadata": {
+                "source": "smoke-runner",
+                "previous_version": "1.2.2",
+            },
+        }
+    ]
+
+
+def test_first_version_is_a_baseline_and_records_no_deployment(tmp_path) -> None:
+    recorder = Recorder()
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="1.0.0",
+    )
+
+    with recorder.client() as client:
+        handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert recorder.requests == []
+
+
+def test_version_change_records_a_deployment_and_reprobes(tmp_path) -> None:
+    recorder = Recorder()
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="2.0.0",
+    )
+    rechecks: list[int] = []
+
+    def recheck() -> ProbeResult:
+        rechecks.append(1)
+        return ProbeResult(
+            service_name=service.name,
+            environment=service.environment,
+            check_name=check.name,
+            passed=True,
+            status_code=200,
+            duration_ms=6,
+            reason=None,
+            version="2.0.0",
+        )
+
+    with recorder.client() as client:
+        returned = handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+            recheck=recheck,
+        )
+
+    deployments = recorder.bodies(DEPLOYMENTS_PATH)
+    assert len(deployments) == 1
+    assert deployments[0]["version"] == "2.0.0"
+    assert deployments[0]["metadata"]["previous_version"] == "1.0.0"
+    assert deployments[0]["metadata"]["source"] == "smoke-runner"
+    assert rechecks == [1]
+    assert returned.version == "2.0.0"
+
+
+def test_unchanged_version_records_no_deployment(tmp_path) -> None:
+    recorder = Recorder()
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="1.0.0",
+    )
+
+    with recorder.client() as client:
+        handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert recorder.requests == []
+
+
+def test_runner_settings_load_in_production_without_unrelated_secrets(
+    monkeypatch,
+) -> None:
+    """The runner must not need DATABASE_URL, LLM_*, or alert credentials."""
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("INGEST_API_KEY", "ingest-placeholder-value")
+    for name in (
+        "DATABASE_URL",
+        "OPERATOR_API_KEY",
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "LLM_API_KEY",
+        "ALERT_WEBHOOK_URL",
+        "ALERT_TELEGRAM_BOT_TOKEN",
+        "ALERT_TELEGRAM_CHAT_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = load_smoke_settings()
+
+    assert settings.ingest_api_key == "ingest-placeholder-value"
+    assert settings.smoke_retries == Settings.model_fields["smoke_retries"].default
+    assert settings.smoke_registry_path == (
+        Settings.model_fields["smoke_registry_path"].default
+    )
+    assert settings.smoke_critical_interval_seconds == (
+        Settings.model_fields["smoke_critical_interval_seconds"].default
+    )
+
+
+def test_runner_settings_read_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("SMOKE_RETRIES", "5")
+    monkeypatch.setenv("SMOKE_RETRY_DELAY_SECONDS", "2.5")
+    monkeypatch.setenv("SMOKE_REGISTRY_PATH", "/etc/services.yaml")
+    monkeypatch.setenv("SMOKE_CRITICAL_INTERVAL_SECONDS", "17")
+
+    settings = load_smoke_settings()
+
+    assert settings.smoke_retries == 5
+    assert settings.smoke_retry_delay_seconds == 2.5
+    assert settings.smoke_registry_path == "/etc/services.yaml"
+    assert settings.smoke_critical_interval_seconds == 17
+
+
+def test_run_cycle_posts_a_heartbeat_even_when_no_service_is_due(
+    tmp_path,
+) -> None:
+    """Liveness must not depend on the tier schedule."""
+
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(200, json={"status": "ok"})
+    )
+    registry = make_registry()
+    store = VersionStore(tmp_path / "versions.json")
+    due = {("demo-svc", "prod"): 10_000.0}
+
+    with recorder.client() as client:
+        results = run_cycle(
+            client,
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            due=due,
+            now=lambda: 0.0,
+        )
+
+    assert results == []
+
+    bodies = recorder.bodies(METRICS_PATH)
+    assert len(bodies) == 1
+    names = {point["metric_name"] for point in bodies[0]["points"]}
+    assert "smoke_runner_heartbeat" in names
+    assert "smoke_check_failed" not in names
+    assert "smoke_check_duration_ms" not in names
+
+
+def test_parse_args_state_default_honors_the_environment_variable(
+    monkeypatch,
+) -> None:
+    """Compose already exports SMOKE_VERSION_STATE_PATH; the default must use it."""
+
+    monkeypatch.setenv("SMOKE_VERSION_STATE_PATH", "/data/smoke-versions.json")
+
+    args = parse_args([])
+
+    assert args.state == "/data/smoke-versions.json"
+
+
+def test_parse_args_state_default_falls_back_when_the_variable_is_unset(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("SMOKE_VERSION_STATE_PATH", raising=False)
+
+    args = parse_args([])
+
+    assert args.state == DEFAULT_STATE_PATH
+
+
+def test_parse_args_explicit_state_wins_over_the_environment(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("SMOKE_VERSION_STATE_PATH", "/data/smoke-versions.json")
+
+    args = parse_args(["--state", "/tmp/explicit.json"])
+
+    assert args.state == "/tmp/explicit.json"
+
+
+def test_failed_deployment_post_keeps_the_previous_version(tmp_path) -> None:
+    """A rejected deployment must be retried, not swallowed."""
+
+    recorder = Recorder(respond=lambda request: httpx.Response(503, text="nope"))
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="2.0.0",
+    )
+    rechecks: list[int] = []
+
+    with recorder.client() as client:
+        returned = handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+            recheck=lambda: rechecks.append(1) or result,
+        )
+
+    # The deployment was attempted...
+    assert len(recorder.bodies(DEPLOYMENTS_PATH)) == 1
+    # ...but the stored version did not move, so the next cycle retries.
+    assert store.get(service, check) == "1.0.0"
+    assert rechecks == []
+    assert returned.version == "2.0.0"
+
+
+def test_successful_deployment_post_stores_the_new_version(tmp_path) -> None:
+    recorder = Recorder()
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="2.0.0",
+    )
+
+    with recorder.client() as client:
+        handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert store.get(service, check) == "2.0.0"
+
+
+def test_run_cycle_probes_due_services_and_posts_metrics(tmp_path) -> None:
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(200, json={"status": "ok"})
+    )
+    registry = make_registry()
+    store = VersionStore(tmp_path / "versions.json")
+    due: dict[tuple[str, str], float] = {}
+
+    with recorder.client() as client:
+        results = run_cycle(
+            client,
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            due=due,
+        )
+
+    assert len(results) == 1
+    assert results[0].passed is True
+
+    metric_bodies = recorder.bodies(METRICS_PATH)
+    assert len(metric_bodies) == 1
+    names = {point["metric_name"] for point in metric_bodies[0]["points"]}
+    assert "smoke_check_failed" in names
+    assert "smoke_check_duration_ms" in names
+    assert "smoke_runner_heartbeat" in names
+
+
+def test_run_cycle_respects_the_tier_interval(tmp_path) -> None:
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(200, json={"status": "ok"})
+    )
+    registry = make_registry()
+    store = VersionStore(tmp_path / "versions.json")
+    due: dict[tuple[str, str], float] = {}
+    clock = {"now": 0.0}
+
+    with recorder.client() as client:
+        run_cycle(
+            client,
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            due=due,
+            now=lambda: clock["now"],
+        )
+        assert len(recorder.probes()) == 1
+
+        # Not due yet: the critical tier probes every 60 seconds.
+        clock["now"] = 10.0
+        run_cycle(
+            client,
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            due=due,
+            now=lambda: clock["now"],
+        )
+        assert len(recorder.probes()) == 1
+
+        clock["now"] = 61.0
+        run_cycle(
+            client,
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            due=due,
+            now=lambda: clock["now"],
+        )
+        assert len(recorder.probes()) == 2
+
+
+def test_run_forever_survives_a_failing_cycle(tmp_path) -> None:
+    import scripts.run_smoke as runner
+
+    registry = make_registry()
+    store = VersionStore(tmp_path / "versions.json")
+    calls: list[int] = []
+
+    def exploding_cycle(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    original = runner.run_cycle
+    runner.run_cycle = exploding_cycle
+    slept: list[float] = []
+    try:
+        runner.run_forever(
+            httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200))),
+            registry,
+            settings_for(),
+            store,
+            "http://api:8000",
+            sleep_seconds=1.0,
+            sleep=slept.append,
+            iterations=3,
+        )
+    finally:
+        runner.run_cycle = original
+
+    assert len(calls) == 3
+    assert slept == [1.0, 1.0, 1.0]

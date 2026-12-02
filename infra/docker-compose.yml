@@ -47,6 +47,18 @@ services:
     ports:
       - "${API_PORT:-8000}:8000"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5).status==200 else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
     networks:
       default:
       investigator:
@@ -84,6 +96,25 @@ services:
       default:
       investigator:
 
+  smoke:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+    env_file:
+      - ../.env
+    environment:
+      SMOKE_API_URL: http://api:8000
+      SMOKE_VERSION_STATE_PATH: /var/lib/investigator-smoke/versions.json
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["python", "-m", "scripts.run_smoke"]
+    volumes:
+      - smoke_version_state:/var/lib/investigator-smoke
+    networks:
+      default:
+      investigator:
+
   scheduler:
     build:
       context: ..
@@ -111,6 +142,7 @@ services:
 
 volumes:
   postgres_data:
+  smoke_version_state:
 
 networks:
   # Shared with the app stacks that forward telemetry here (e.g. growvia-dev).
