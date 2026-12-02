@@ -75,6 +75,10 @@ class Incident(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     )
     resolved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
     resolution_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Ticket reference produced by the ticket provider (see
+    # app.providers.tickets). Both stay NULL until a provider returns them.
+    ticket_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    ticket_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     consecutive_clear_count: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("0")
     )

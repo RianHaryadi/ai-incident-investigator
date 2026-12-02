@@ -40,6 +40,8 @@ def _to_out(incident: Incident, service: Service, evidence_count: int) -> Incide
         evidence_count=evidence_count,
         created_at=incident.created_at,
         updated_at=incident.updated_at,
+        ticket_id=incident.ticket_id,
+        ticket_url=incident.ticket_url,
     )
 
 
