@@ -38,8 +38,10 @@ from scripts.run_smoke import (  # noqa: E402
     ping_deadman,
     post_deployment,
     post_metrics,
+    _result_line,
     run_cycle,
     run_forever,
+    run_read_only_cycle,
 )
 
 from app.core.config import Settings  # noqa: E402
@@ -137,6 +139,193 @@ class Recorder:
             for request in self.requests
             if request.url.host == "demo.example"
         ]
+
+
+def test_parse_args_rejects_no_ingest_without_once(capsys) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        parse_args(["--no-ingest"])
+
+    assert excinfo.value.code == 2
+    assert "--no-ingest requires --once" in capsys.readouterr().err
+
+
+def test_read_only_cycle_probes_in_order_without_api_or_state(tmp_path, capsys) -> None:
+    registry_path = tmp_path / "services.yaml"
+    registry_path.write_text(
+        """services:
+  - name: hermes
+    environment: test
+    type: api
+    tier: critical
+    owner: test
+    base_url: https://hermes.invalid
+    checks:
+      - name: health
+        path: /health
+        expect_json: {status: ok}
+        version_json_path: version
+  - name: contentflow
+    environment: test
+    type: api
+    tier: standard
+    owner: test
+    base_url: https://contentflow.invalid
+    checks:
+      - name: health
+        path: /health
+        expect_json: {database: ok}
+""",
+        encoding="utf-8",
+    )
+    from app.smoke.registry import load_registry
+
+    registry = load_registry(registry_path)
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.host == "hermes.invalid":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok",
+                    "app": "Hermes Office",
+                    "timestamp": "now",
+                    "version": "v2",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "database": "ok",
+                "disk": "ok",
+                "telegram": "ok",
+                "memory": "ok",
+                "uptimeSeconds": 123,
+            },
+        )
+
+    state = tmp_path / "missing" / "versions.json"
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = run_read_only_cycle(client, registry, settings_for())
+
+    for result in results:
+        print(_result_line(result))
+    lines = capsys.readouterr().out.splitlines()
+    assert [request.url.host for request in requests] == [
+        "hermes.invalid",
+        "contentflow.invalid",
+    ]
+    assert all(request.method == "GET" for request in requests)
+    assert not state.parent.exists()
+    assert lines[0].startswith(
+        "service=hermes environment=test check=health status=PASS reason=- duration_ms="
+    )
+    assert lines[1].startswith(
+        "service=contentflow environment=test check=health status=PASS reason=- duration_ms="
+    )
+
+
+def test_read_only_cycle_mixed_result_retries_and_preserves_state(
+    tmp_path, capsys
+) -> None:
+    registry_yaml = """services:
+  - name: demo-svc
+    environment: test
+    type: api
+    tier: critical
+    owner: test
+    base_url: https://demo.invalid
+    checks:
+      - name: eventually-ok
+        path: /retry
+        expect_json: {status: ok}
+        version_json_path: version
+      - name: broken
+        path: /broken
+        expect_json: {status: ok}
+"""
+    from app.smoke.registry import parse_registry
+
+    registry = parse_registry(registry_yaml)
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path == "/retry" and sum(
+            item.url.path == "/retry" for item in calls
+        ) < 3:
+            return httpx.Response(503, text="secret response")
+        if request.url.path == "/retry":
+            return httpx.Response(200, json={"status": "ok", "version": "v2"})
+        return httpx.Response(500, text="secret response")
+
+    state = tmp_path / "versions.json"
+    state.write_bytes(b"sentinel")
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = run_read_only_cycle(
+            client,
+            registry,
+            settings_for(smoke_retries=2, smoke_retry_delay_seconds=0),
+        )
+
+    for result in results:
+        print(_result_line(result))
+    output = capsys.readouterr().out
+    assert [result.passed for result in results] == [True, False]
+    assert sum(item.url.path == "/retry" for item in calls) == 3
+    assert sum(item.url.path == "/broken" for item in calls) == 3
+    assert all(item.method == "GET" for item in calls)
+    assert state.read_bytes() == b"sentinel"
+    assert "status=PASS reason=-" in output
+    assert "status=FAIL reason=bad_status" in output
+    assert "secret" not in output
+    assert "https://" not in output
+
+
+def test_no_ingest_main_never_touches_state_or_api(tmp_path, monkeypatch, capsys) -> None:
+    import scripts.run_smoke as runner
+
+    registry = tmp_path / "services.yaml"
+    registry.write_text(REGISTRY_YAML, encoding="utf-8")
+    state = tmp_path / "absent" / "versions.json"
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.url.host == "demo.example"
+        return httpx.Response(200, json={"status": "ok", "version": "v2"})
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        runner.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setenv("INGEST_API_KEY", "secret-ingest-value")
+
+    code = runner.main(
+        [
+            "--once",
+            "--no-ingest",
+            "--registry",
+            str(registry),
+            "--state",
+            str(state),
+            "--api-url",
+            "http://api.invalid",
+        ]
+    )
+
+    output = capsys.readouterr().out
+    assert code == 0
+    assert len(requests) == 1
+    assert requests[0].method == "GET"
+    assert not state.parent.exists()
+    assert "status=PASS reason=-" in output
+    assert "secret-ingest-value" not in output
+    assert "demo.example" not in output
+    assert "api.invalid" not in output
 
 
 def test_post_metrics_sends_the_ingest_key_only_when_configured() -> None:

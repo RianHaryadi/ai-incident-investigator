@@ -273,6 +273,29 @@ def handle_version(
     return recheck()
 
 
+def run_read_only_cycle(
+    client: httpx.Client,
+    registry: SmokeRegistry,
+    settings: RunnerSettings,
+) -> list[ProbeResult]:
+    """Probe every declared check once without state or API side effects."""
+
+    return [
+        _probe(client, service, check, settings)
+        for service in registry.services
+        for check in service.checks
+    ]
+
+
+def _result_line(result: ProbeResult) -> str:
+    status = "PASS" if result.passed else "FAIL"
+    return (
+        f"service={result.service_name} environment={result.environment} "
+        f"check={result.check_name} status={status} "
+        f"reason={result.reason or '-'} duration_ms={result.duration_ms}"
+    )
+
+
 def run_cycle(
     client: httpx.Client,
     registry: SmokeRegistry,
@@ -393,7 +416,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run a single cycle and exit (used by tests and cron).",
     )
-    return parser.parse_args(argv)
+    parser.add_argument(
+        "--no-ingest",
+        action="store_true",
+        help="Probe once and print results without API or state writes.",
+    )
+    args = parser.parse_args(argv)
+    if args.no_ingest and not args.once:
+        parser.error("--no-ingest requires --once")
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -405,8 +436,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"smoke: registry unavailable ({type(exc).__name__})", flush=True)
         return 1
 
-    store = VersionStore(Path(args.state))
     with httpx.Client(timeout=30.0) as client:
+        if args.no_ingest:
+            results = run_read_only_cycle(client, registry, settings)
+            for result in results:
+                print(_result_line(result), flush=True)
+            return 0 if all(result.passed for result in results) else 1
+        store = VersionStore(Path(args.state))
         if args.once:
             run_cycle(
                 client,
