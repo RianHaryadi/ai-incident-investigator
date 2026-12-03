@@ -333,9 +333,9 @@ def run_cycle(
 
     schedule = due if due is not None else {}
     cycle_throttle = throttle if throttle is not None else CycleThrottle()
-    current = now()
+    cycle_now = now()
     interval = float(settings.smoke_heartbeat_deadman_interval_seconds)
-    heartbeat_due = current >= cycle_throttle.heartbeat_next_at
+    heartbeat_due = cycle_now >= cycle_throttle.heartbeat_next_at
     results: list[ProbeResult] = []
 
     points: list[dict[str, Any]] = []
@@ -350,10 +350,10 @@ def run_cycle(
     for service in registry.services:
         key = (service.name, service.environment)
         next_at = schedule.get(key)
-        current = now()
-        if next_at is not None and current < next_at:
+        service_now = now()
+        if next_at is not None and service_now < next_at:
             continue
-        schedule[key] = current + tier_interval_seconds(service.tier, settings)
+        schedule[key] = service_now + tier_interval_seconds(service.tier, settings)
 
         for check in service.checks:
             # Two separate boundaries on purpose. A probe that blows up has no
@@ -409,13 +409,13 @@ def run_cycle(
         metrics_ok = False
     if metrics_ok:
         if heartbeat_due:
-            cycle_throttle.heartbeat_next_at = current + interval
+            cycle_throttle.heartbeat_next_at = cycle_now + interval
         if (
             (deadman_url or "").strip()
-            and current >= cycle_throttle.deadman_next_at
+            and cycle_now >= cycle_throttle.deadman_next_at
         ):
             ping_deadman(client, deadman_url)
-            cycle_throttle.deadman_next_at = current + interval
+            cycle_throttle.deadman_next_at = cycle_now + interval
     return results
 
 

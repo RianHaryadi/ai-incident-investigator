@@ -1141,6 +1141,76 @@ def _probe_result(check_name: str) -> ProbeResult:
     )
 
 
+def _two_service_registry() -> SmokeRegistry:
+    from app.smoke.registry import parse_registry
+
+    return parse_registry(
+        """
+services:
+  - name: svc-a
+    environment: prod
+    type: api
+    tier: critical
+    owner: someone
+    base_url: https://demo.example
+    checks:
+      - name: health
+        path: /api/health
+        expect_json:
+          status: ok
+  - name: svc-b
+    environment: prod
+    type: api
+    tier: critical
+    owner: someone
+    base_url: https://demo.example
+    checks:
+      - name: health
+        path: /api/health
+        expect_json:
+          status: ok
+"""
+    )
+
+
+def test_throttle_anchors_to_cycle_start_not_last_service_reading(tmp_path) -> None:
+    """The throttle must use the cycle-start instant, not the last reading."""
+
+    readings = [0.0, 100.0, 200.0]
+    consumed: list[float] = []
+
+    def fake_now() -> float:
+        value = readings[len(consumed)]
+        consumed.append(value)
+        return value
+
+    throttle = CycleThrottle(heartbeat_next_at=0.0, deadman_next_at=150.0)
+    recorder = Recorder(respond=lambda request: httpx.Response(200, json={}))
+    due: dict[tuple[str, str], float] = {}
+    with recorder.client() as client:
+        run_cycle(
+            client,
+            _two_service_registry(),
+            settings_for(smoke_heartbeat_deadman_interval_seconds=30),
+            VersionStore(tmp_path / "versions.json"),
+            "http://api:8000",
+            due=due,
+            now=fake_now,
+            deadman_url="http://deadman.local/ping",
+            throttle=throttle,
+        )
+
+    # One cycle-start reading plus one reading per service.
+    assert consumed == [0.0, 100.0, 200.0]
+    # The throttle is anchored to the cycle start (0.0), not the last reading.
+    assert throttle.heartbeat_next_at == 30.0
+    # The dead-man was not due at the cycle start (0.0 < 150.0).
+    assert not [r for r in recorder.requests if r.url.path == "/ping"]
+    # The tier schedule still uses each service's own reading.
+    assert due[("svc-a", "prod")] == 160.0
+    assert due[("svc-b", "prod")] == 260.0
+
+
 def test_probe_exception_keeps_sibling_metrics_and_safe_log(tmp_path, monkeypatch, capsys) -> None:
     import scripts.run_smoke as runner
 
