@@ -1,0 +1,77 @@
+# Smoke monitoring registry.
+#
+# Every service listed here is probed on an interval and reported into the
+# Investigator ingest API. A check that fails N times in a row (N depends on
+# the tier) raises a `smoke_check_failed` incident.
+#
+# Contract (see docs/api.md and README "Smoke monitoring"):
+#   name             service name reported as `service_name` on ingest
+#   environment      environment reported as `environment` on ingest
+#   type             landing | saas | internal | api
+#   tier             critical | standard -> interval + failure threshold
+#   owner            human owner (name or team handle)
+#   team             optional owning team
+#   base_url         scheme + host, no trailing path
+#   checks           list of probes
+#
+# Per check:
+#   name                 unique within the service
+#   path                 path appended to base_url
+#   method               HTTP method (default GET)
+#   timeout_s            per-request timeout (default 5)
+#   follow_redirects     follow redirects (default true)
+#   expect_status        expected HTTP status (default 200)
+#   expect_json          expected JSON object (subset match)
+#   expect_contains      substring that must appear in the body
+#   expect_not_contains  substring that must NOT appear in the body
+#   version_json_path    key inside expect_json holding the deployed version
+#
+# A check MUST assert on the body (expect_json or expect_contains) in
+# addition to the status code: a misrouted request can return 200 with an
+# HTML SPA fallback, which is a false green.
+
+services:
+  - name: hermes-office
+    environment: prod
+    type: landing
+    tier: critical
+    owner: Rian Haryadi
+    team: Hermes
+    base_url: https://office.naviku.com
+    checks:
+      # TODO: Hermes Office does not expose /api/health/ready yet. Switch to
+      # it (and expect {"database":"ok"}) as soon as the endpoint exists.
+      - name: api-health
+        path: /api/health
+        expect_json:
+          status: ok
+
+  - name: kicauai
+    environment: prod
+    type: saas
+    tier: critical
+    owner: Rian Haryadi
+    team: Kicau
+    base_url: https://kicauai.com
+    checks:
+      - name: api-health
+        path: /api/health
+        expect_json:
+          status: ok
+        version_json_path: version
+
+  - name: contentflow
+    environment: prod
+    type: internal
+    tier: standard
+    owner: Rian Haryadi
+    team: Contentflow
+    base_url: https://contentflow.naviku.com
+    checks:
+      - name: api-health
+        path: /api/health
+        expect_json:
+          data:
+            status: ok
+            checks:
+              database: ok

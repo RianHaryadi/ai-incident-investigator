@@ -27,6 +27,12 @@ PRODUCTION_ENV_NAMES = (
     "ALERT_WEBHOOK_URL",
     "ALERT_TELEGRAM_BOT_TOKEN",
     "ALERT_TELEGRAM_CHAT_ID",
+    "TICKET_PROVIDER",
+    "TICKET_WEBHOOK_URL",
+    "TICKET_WEBHOOK_AUTH_HEADER",
+    "TICKET_WEBHOOK_AUTH_VALUE",
+    "TICKET_TIMEOUT_SECONDS",
+    "TICKET_INCIDENT_BASE_URL",
 )
 
 # Placeholder values only - never a real credential.
@@ -243,6 +249,48 @@ def test_production_accepts_a_complete_telegram_channel_without_webhook(
     )
 
     assert settings.alert_telegram_chat_id == "telegram-placeholder-chat"
+
+
+def test_production_accepts_ticket_provider_none(monkeypatch) -> None:
+    settings = build_settings(monkeypatch, ticket_provider="none")
+
+    assert settings.ticket_provider == "none"
+
+
+def test_production_requires_ticket_webhook_url(monkeypatch) -> None:
+    with pytest.raises(ProductionConfigError) as excinfo:
+        build_settings(
+            monkeypatch,
+            ticket_provider="webhook",
+            ticket_webhook_url="",
+        )
+
+    assert "TICKET_WEBHOOK_URL" in str(excinfo.value)
+
+
+def test_production_rejects_unsupported_ticket_provider(monkeypatch) -> None:
+    with pytest.raises(ProductionConfigError) as excinfo:
+        build_settings(monkeypatch, ticket_provider="jira")
+
+    assert "TICKET_PROVIDER" in str(excinfo.value)
+
+
+def test_production_rejects_half_configured_ticket_auth_without_value(
+    monkeypatch,
+) -> None:
+    with pytest.raises(ProductionConfigError) as excinfo:
+        build_settings(
+            monkeypatch,
+            ticket_provider="webhook",
+            ticket_webhook_url="https://tickets.invalid/hook",
+            ticket_webhook_auth_header="X-Ticket-Key",
+            ticket_webhook_auth_value="",
+        )
+
+    message = str(excinfo.value)
+    assert "TICKET_WEBHOOK_AUTH_HEADER" in message
+    assert "TICKET_WEBHOOK_AUTH_VALUE" in message
+    assert "X-Ticket-Key" not in message
 
 
 def test_production_error_names_env_vars_but_never_their_values(monkeypatch) -> None:

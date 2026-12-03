@@ -103,8 +103,9 @@ def main() -> int:
 
     # --- service set ----------------------------------------------------
     check(
-        set(services) == {"db", "migrate", "api", "scheduler", "web"},
-        f"service set must be exactly db/migrate/api/scheduler/web (got {sorted(services)})",
+        set(services) == {"db", "migrate", "api", "scheduler", "smoke", "web"},
+        "service set must be exactly db/migrate/api/scheduler/smoke/web "
+        f"(got {sorted(services)})",
     )
     check(
         "alert-collector" not in services,
@@ -162,6 +163,32 @@ def main() -> int:
             webhook == "" or webhook.startswith("${"),
             f"service {service.get('_name')}: ALERT_WEBHOOK_URL must stay "
             f"optional (got {webhook!r})",
+        )
+
+    # Ticket configuration is optional by default but must pass through to both
+    # services that construct production Settings.
+    for service in (api, migrate):
+        environment = service.get("environment", {})
+        provider = str(environment.get("TICKET_PROVIDER", ""))
+        check(
+            provider == "${TICKET_PROVIDER:-none}",
+            f"service {service.get('_name')}: TICKET_PROVIDER must default to none",
+        )
+        for key in (
+            "TICKET_WEBHOOK_URL",
+            "TICKET_WEBHOOK_AUTH_HEADER",
+            "TICKET_WEBHOOK_AUTH_VALUE",
+            "TICKET_INCIDENT_BASE_URL",
+        ):
+            value = str(environment.get(key, ""))
+            check(
+                value.startswith("${") and value.endswith(":-}"),
+                f"service {service.get('_name')}: {key} must stay optional",
+            )
+        check(
+            str(environment.get("TICKET_TIMEOUT_SECONDS", ""))
+            == "${TICKET_TIMEOUT_SECONDS:-5}",
+            f"service {service.get('_name')}: TICKET_TIMEOUT_SECONDS must default to 5",
         )
 
     # The installed package does not live next to the migration scripts, so
@@ -301,21 +328,41 @@ def main() -> int:
         "the api runtime stage must run as a non-root user",
     )
     check(
+        re.search(
+            r"^RUN\s+.*(?:install\s+-d[^\n]*-o\s+app[^\n]*-g\s+app|"
+            r"mkdir[^\n]*/var/lib/investigator-smoke[^\n]*&&[^\n]*chown[^\n]*app:app)"
+            r"[^\n]*/var/lib/investigator-smoke",
+            runtime,
+            re.M,
+        )
+        is not None,
+        "the api runtime stage must create /var/lib/investigator-smoke owned by app",
+    )
+    check(
         "alembic" in runtime and "migrations" in runtime,
         "the api runtime stage must ship the Alembic migration assets",
     )
     check(
-        "run_scheduler" in runtime,
-        "the api runtime stage must ship the scheduler script it runs",
+        "run_scheduler" in runtime and "run_smoke" in runtime,
+        "the api runtime stage must ship the scheduler and smoke runner scripts",
     )
     scripts_copies = re.findall(r"^COPY\s+([^\n]*scripts[^\n]*)$", runtime, re.M)
+    allowed_scripts = {
+        "scripts/run_scheduler.py",
+        "scripts/run_smoke.py",
+        "scripts/__init__.py",
+    }
+    copied_scripts = {
+        token
+        for line in scripts_copies
+        for token in line.split()
+        if token.startswith("scripts/")
+    }
     check(
-        all(
-            "run_scheduler.py" in line and "scripts/__init__.py" in line
-            for line in scripts_copies
-        ),
-        "the api runtime stage must ship only run_scheduler.py (+__init__.py) "
-        f"from scripts/ (found {scripts_copies})",
+        copied_scripts == allowed_scripts,
+        "the api runtime stage must ship exactly run_scheduler.py, "
+        "run_smoke.py, and scripts/__init__.py from scripts/ "
+        f"(found {sorted(copied_scripts)})",
     )
 
     # --- web image: non-root + basic auth entrypoint ---------------------

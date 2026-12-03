@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from alembic import command
 from sqlalchemy import inspect, text
 
@@ -33,7 +35,7 @@ def test_migration_created_full_schema_from_empty_database(migrated_database: No
 
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-    assert revision == "0004_incident_lifecycle"
+    assert revision == "0005_incident_ticket_ref"
 
 
 def test_migration_indexes_and_constraints_exist(migrated_database: None) -> None:
@@ -72,7 +74,10 @@ def test_migration_indexes_and_constraints_exist(migrated_database: None) -> Non
         "resolved_by",
         "resolution_note",
         "consecutive_clear_count",
+        "ticket_id",
+        "ticket_url",
     } <= {column["name"] for column in inspector.get_columns("incidents")}
+    assert "ix_incidents_ticket_id" in indexes["incidents"]
     assert "ix_deployment_events_service_deployed_at" in indexes["deployment_events"]
     assert "ix_incident_evidence_incident_id" in indexes["incident_evidence"]
 
@@ -97,6 +102,36 @@ def test_migration_indexes_and_constraints_exist(migrated_database: None) -> Non
         for constraint in inspector.get_unique_constraints("services")
     }
     assert "uq_services_name_environment" in services_uniques
+
+
+def test_ticket_reference_columns_round_trip(db) -> None:
+    """The ticket columns are writable and readable on the incident row."""
+
+    from app.models import Incident, Service
+    from app.schemas.enums import IncidentStatus, Severity
+
+    service = Service(name="checkout-api", environment="demo")
+    db.add(service)
+    db.flush()
+    incident = Incident(
+        service_id=service.id,
+        title="Smoke check failed",
+        severity=Severity.ERROR,
+        status=IncidentStatus.OPEN,
+        started_at=datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc),
+        rule_id="smoke_check_failed",
+        occurrence_count=1,
+        last_detected_at=datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc),
+        fingerprint="fingerprint-1",
+        ticket_id="TICKET-1",
+        ticket_url="https://tickets.example/TICKET-1",
+    )
+    db.add(incident)
+    db.commit()
+
+    stored = db.get(Incident, incident.id)
+    assert stored.ticket_id == "TICKET-1"
+    assert stored.ticket_url == "https://tickets.example/TICKET-1"
 
 
 def test_downgrade_base_then_upgrade_head_from_empty(migrated_database: None) -> None:

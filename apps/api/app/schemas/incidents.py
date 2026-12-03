@@ -31,6 +31,9 @@ class IncidentOut(BaseModel):
     evidence_count: int
     created_at: datetime
     updated_at: datetime
+    # Ticket reference (optional): set when a ticket provider created one.
+    ticket_id: str | None = None
+    ticket_url: str | None = None
 
 
 class IncidentDetailOut(IncidentOut):

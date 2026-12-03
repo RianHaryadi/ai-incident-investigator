@@ -12,6 +12,7 @@ The schema itself is created exactly once per session by running
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -88,6 +89,16 @@ def migrated_database() -> Iterator[None]:
     command.upgrade(alembic_config(), "head")
     yield
     dispose_engine()
+
+
+@pytest.fixture(autouse=True)
+def _restore_app_loggers() -> Iterator[None]:
+    """Undo Alembic fileConfig's process-global app logger disabling."""
+
+    for name, value in logging.Logger.manager.loggerDict.items():
+        if name.startswith("app.") and isinstance(value, logging.Logger):
+            value.disabled = False
+    yield
 
 
 @pytest.fixture(autouse=True)

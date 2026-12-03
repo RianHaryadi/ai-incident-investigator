@@ -26,11 +26,16 @@ RUN pip install --upgrade pip && pip install .
 COPY apps/api/migrations ./migrations
 COPY apps/api/alembic.ini ./alembic.ini
 
-# The scheduler script the scheduler service runs (`python -m
-# scripts.run_scheduler`); nothing else from scripts/ ships in the image.
-COPY scripts/run_scheduler.py scripts/__init__.py ./scripts/
+# Runtime service entrypoints: detection scheduler and smoke runner. No other
+# scripts ship in the production image.
+COPY scripts/run_scheduler.py scripts/run_smoke.py scripts/__init__.py ./scripts/
 
-RUN chown -R app:app /app
+# The smoke monitoring registry: the list of deployed services and their
+# probes. The runner reads it at start-up.
+COPY config ./config
+
+# Docker seeds a fresh named volume from this mountpoint, including ownership.
+RUN install -d -o app -g app /var/lib/investigator-smoke && chown -R app:app /app
 
 USER app
 

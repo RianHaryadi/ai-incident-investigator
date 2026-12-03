@@ -72,6 +72,12 @@ services:
       ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:?ALERT_TELEGRAM_BOT_TOKEN is required}
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:?ALERT_TELEGRAM_CHAT_ID is required}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      TICKET_PROVIDER: ${TICKET_PROVIDER:-none}
+      TICKET_WEBHOOK_URL: ${TICKET_WEBHOOK_URL:-}
+      TICKET_WEBHOOK_AUTH_HEADER: ${TICKET_WEBHOOK_AUTH_HEADER:-}
+      TICKET_WEBHOOK_AUTH_VALUE: ${TICKET_WEBHOOK_AUTH_VALUE:-}
+      TICKET_TIMEOUT_SECONDS: ${TICKET_TIMEOUT_SECONDS:-5}
+      TICKET_INCIDENT_BASE_URL: ${TICKET_INCIDENT_BASE_URL:-}
       # Absolute path to the migration scripts: this job runs them.
       ALEMBIC_SCRIPT_LOCATION: /app/migrations
     depends_on:
@@ -102,6 +108,12 @@ services:
       ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:?ALERT_TELEGRAM_CHAT_ID is required}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       ALERT_TIMEOUT_SECONDS: ${ALERT_TIMEOUT_SECONDS:-5}
+      TICKET_PROVIDER: ${TICKET_PROVIDER:-none}
+      TICKET_WEBHOOK_URL: ${TICKET_WEBHOOK_URL:-}
+      TICKET_WEBHOOK_AUTH_HEADER: ${TICKET_WEBHOOK_AUTH_HEADER:-}
+      TICKET_WEBHOOK_AUTH_VALUE: ${TICKET_WEBHOOK_AUTH_VALUE:-}
+      TICKET_TIMEOUT_SECONDS: ${TICKET_TIMEOUT_SECONDS:-5}
+      TICKET_INCIDENT_BASE_URL: ${TICKET_INCIDENT_BASE_URL:-}
       INVESTIGATION_AUTO_TRIGGER: "true"
       # Absolute path to the migration scripts: the installed package does not
       # live next to them, so the readiness check must be told where they are.
@@ -134,6 +146,27 @@ services:
       - default
       - investigator
 
+  smoke:
+    build:
+      context: ..
+      dockerfile: infra/docker/api.Dockerfile
+      target: runtime
+    command: ["python", "-m", "scripts.run_smoke"]
+    environment:
+      APP_ENV: production
+      SMOKE_API_URL: http://api:8000
+      SMOKE_VERSION_STATE_PATH: /var/lib/investigator-smoke/versions.json
+      INGEST_API_KEY: ${INGEST_API_KEY:?INGEST_API_KEY is required}
+      SMOKE_DEADMAN_URL: ${SMOKE_DEADMAN_URL:-}
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - smoke_version_state:/var/lib/investigator-smoke
+    restart: unless-stopped
+    networks:
+      - default
+
   scheduler:
     build:
       context: ..
@@ -143,7 +176,7 @@ services:
     environment:
       APP_ENV: production
       SCHEDULER_API_URL: http://api:8000
-      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-300}
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-60}
       SCHEDULER_WINDOW_SECONDS: ${SCHEDULER_WINDOW_SECONDS:-300}
       # POST /api/v1/detection/run is a mutation endpoint: without the
       # operator credential the scheduler gets 401 in every deployment.
@@ -198,6 +231,7 @@ services:
 
 volumes:
   pgdata:
+  smoke_version_state:
 
 networks:
   default:

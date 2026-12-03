@@ -136,6 +136,20 @@ def _production_config_problems(settings: Settings) -> list[str]:
             problems.append("ALERT_TELEGRAM_BOT_TOKEN")
             problems.append("ALERT_TELEGRAM_CHAT_ID")
 
+    ticket_provider = (settings.ticket_provider or "").strip().lower()
+    if ticket_provider not in {"none", "webhook"}:
+        problems.append("TICKET_PROVIDER")
+    if ticket_provider == "webhook" and not (
+        settings.ticket_webhook_url or ""
+    ).strip():
+        problems.append("TICKET_WEBHOOK_URL")
+    ticket_auth_header = (settings.ticket_webhook_auth_header or "").strip()
+    ticket_auth_value = (settings.ticket_webhook_auth_value or "").strip()
+    if bool(ticket_auth_header) != bool(ticket_auth_value):
+        problems.extend(
+            ["TICKET_WEBHOOK_AUTH_HEADER", "TICKET_WEBHOOK_AUTH_VALUE"]
+        )
+
     return problems
 
 
@@ -204,6 +218,13 @@ class Settings(BaseSettings):
     )
     detection_deploy_regression_severity: Severity = Severity.ERROR
 
+    # --- Smoke check detection (SMOKE-4) --------------------------------
+    # The severity of a smoke failure depends on the service tier, which comes
+    # from the smoke registry (not from this file), so both tiers get their own
+    # setting here. The tier itself selects interval and failure threshold.
+    detection_smoke_critical_severity: Severity = Severity.ERROR
+    detection_smoke_standard_severity: Severity = Severity.WARNING
+
     # Auto-resolve: consecutive not_triggered runs before an active incident
     # is resolved automatically (0 disables).
     detection_auto_resolve_clears: int = Field(default=3, ge=0)
@@ -213,6 +234,14 @@ class Settings(BaseSettings):
     alert_telegram_chat_id: str | None = None
     alert_webhook_url: str | None = None
     alert_timeout_seconds: float = Field(default=5.0, gt=0)
+
+    # --- Incident ticket lifecycle (SMOKE-5) -----------------------------
+    ticket_provider: str = "none"
+    ticket_webhook_url: str | None = None
+    ticket_webhook_auth_header: str | None = None
+    ticket_webhook_auth_value: str | None = None
+    ticket_timeout_seconds: float = Field(default=5.0, gt=0)
+    ticket_incident_base_url: str | None = None
 
     detection_deployment_window_seconds: int = Field(default=600, ge=0)
 
@@ -236,6 +265,23 @@ class Settings(BaseSettings):
     # Queue an investigation automatically for every newly created incident.
     # Off by default: an LLM call per incident costs money.
     investigation_auto_trigger: bool = False
+
+    # --- Smoke monitoring (post-deploy probes) ----------------------------
+    # The registry (config/services.yaml) declares which services are probed;
+    # these settings decide how often and when a failure becomes an incident.
+    # Tier decides which pair applies: critical uses the critical_* values,
+    # standard uses the standard_* ones.
+    smoke_registry_path: str = "config/services.yaml"
+    smoke_critical_interval_seconds: int = Field(default=60, gt=0)
+    smoke_critical_failure_threshold: int = Field(default=2, ge=1)
+    smoke_standard_interval_seconds: int = Field(default=300, gt=0)
+    smoke_standard_failure_threshold: int = Field(default=3, ge=1)
+    # Retries inside one probe before the check counts as failed.
+    smoke_retries: int = Field(default=2, ge=0, le=10)
+    smoke_retry_delay_seconds: float = Field(default=1.0, ge=0, le=30)
+    # A heartbeat older than this is treated as "the runner stopped".
+    smoke_heartbeat_stale_seconds: int = Field(default=900, gt=0)
+    smoke_heartbeat_deadman_interval_seconds: int = Field(default=30, ge=1)
 
     @model_validator(mode="after")
     def _enforce_production_safety(self) -> "Settings":
