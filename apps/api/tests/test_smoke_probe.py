@@ -401,6 +401,82 @@ def test_probe_reads_the_version_from_the_body() -> None:
     assert result.version == "1.4.0"
 
 
+def test_probe_reads_the_version_before_bad_status_classification() -> None:
+    service = make_service()
+    check = make_check(version_json_path="version")
+
+    result = probe_check(
+        client_for(
+            lambda request: httpx.Response(
+                503, json={"status": "down", "version": "2.0.0"}
+            )
+        ),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is False
+    assert result.reason == REASON_BAD_STATUS
+    assert result.version == "2.0.0"
+
+
+def test_probe_reads_the_version_before_assertion_failure_classification() -> None:
+    service = make_service()
+    check = make_check(version_json_path="version")
+
+    result = probe_check(
+        client_for(
+            lambda request: httpx.Response(
+                200, json={"status": "down", "version": "2.0.0"}
+            )
+        ),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is False
+    assert result.reason == REASON_ASSERTION_FAILED
+    assert result.version == "2.0.0"
+
+
+def test_probe_leaves_version_empty_for_a_non_json_response() -> None:
+    service = make_service()
+    check = make_check(version_json_path="version")
+
+    result = probe_check(
+        client_for(lambda request: httpx.Response(503, text="unavailable")),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.reason == REASON_BAD_STATUS
+    assert result.version is None
+
+
+def test_probe_does_not_extract_version_without_a_configured_path() -> None:
+    service = make_service()
+    check = make_check()
+
+    result = probe_check(
+        client_for(
+            lambda request: httpx.Response(
+                503, json={"status": "down", "version": "2.0.0"}
+            )
+        ),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.reason == REASON_BAD_STATUS
+    assert result.version is None
+
+
+
+
 def test_metric_points_use_the_documented_contract() -> None:
     failed = ProbeResult(
         service_name="demo-svc",

@@ -239,6 +239,14 @@ def _result_from_response(
 ) -> ProbeResult:
     """Turn one HTTP response into a probe result."""
 
+    version = None
+    if check.version_json_path:
+        try:
+            decoded = response.json()
+        except ValueError:
+            decoded = None
+        version = extract_version(decoded, check.version_json_path)
+
     def build(passed: bool, reason: str | None, detail: str) -> ProbeResult:
         return ProbeResult(
             service_name=service.name,
@@ -249,6 +257,7 @@ def _result_from_response(
             duration_ms=duration_ms,
             reason=reason,
             detail=detail,
+            version=version,
         )
 
     status = response.status_code
@@ -266,14 +275,6 @@ def _result_from_response(
     ok, detail = _evaluate_body(body_text, check)
     if not ok:
         return build(False, REASON_ASSERTION_FAILED, detail)
-
-    version = None
-    if check.version_json_path:
-        try:
-            decoded = response.json()
-        except ValueError:
-            decoded = None
-        version = extract_version(decoded, check.version_json_path)
 
     return ProbeResult(
         service_name=service.name,

@@ -521,6 +521,141 @@ def test_corrupt_state_is_replaced_with_a_baseline_without_deployment(tmp_path) 
     assert not state_path.with_suffix(".json.tmp").exists()
 
 
+def test_failed_bad_status_version_posts_deployment_and_rechecks(tmp_path) -> None:
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == check.path:
+            if len([item for item in calls if item == check.path]) == 1:
+                return httpx.Response(
+                    503, json={"status": "down", "version": "2.0.0"}
+                )
+            return httpx.Response(
+                200, json={"status": "ok", "version": "2.0.0"}
+            )
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = run_cycle(
+            client,
+            SmokeRegistry(services=[service]),
+            settings_for(),
+            store,
+            "http://api:8000",
+        )
+
+    assert len([path for path in calls if path == check.path]) == 2
+    assert len([path for path in calls if path == DEPLOYMENTS_PATH]) == 1
+    assert results[-1].passed is True
+    assert results[-1].version == "2.0.0"
+    assert store.get(service, check) == "2.0.0"
+
+
+def test_failed_assertion_version_posts_deployment_and_rechecks(tmp_path) -> None:
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    store.set(service, check, "1.0.0")
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == check.path:
+            if len([item for item in calls if item == check.path]) == 1:
+                return httpx.Response(
+                    200, json={"status": "down", "version": "2.0.0"}
+                )
+            return httpx.Response(
+                200, json={"status": "ok", "version": "2.0.0"}
+            )
+        return httpx.Response(200, json={})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        results = run_cycle(
+            client,
+            SmokeRegistry(services=[service]),
+            settings_for(),
+            store,
+            "http://api:8000",
+        )
+
+    assert len([path for path in calls if path == check.path]) == 2
+    assert len([path for path in calls if path == DEPLOYMENTS_PATH]) == 1
+    assert results[-1].passed is True
+    assert results[-1].version == "2.0.0"
+    assert store.get(service, check) == "2.0.0"
+
+
+def test_failed_first_version_sets_baseline_without_deployment(tmp_path) -> None:
+    service = make_service()
+    check = service.checks[0]
+    store = VersionStore(tmp_path / "versions.json")
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=False,
+        status_code=503,
+        duration_ms=1,
+        reason="bad_status",
+        version="1.0.0",
+    )
+    recorder = Recorder()
+
+    with recorder.client() as client:
+        returned = handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert returned is result
+    assert recorder.bodies(DEPLOYMENTS_PATH) == []
+    assert store.get(service, check) == "1.0.0"
+
+
+def test_failed_response_without_version_does_not_touch_state(tmp_path) -> None:
+    service = make_service()
+    check = service.checks[0]
+    state_path = tmp_path / "versions.json"
+    state_path.write_text('{"sentinel": "keep"}', encoding="utf-8")
+    store = VersionStore(state_path)
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=False,
+        status_code=503,
+        duration_ms=1,
+        reason="bad_status",
+        version=None,
+    )
+    recorder = Recorder()
+
+    with recorder.client() as client:
+        handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert recorder.bodies(DEPLOYMENTS_PATH) == []
+    assert state_path.read_text(encoding="utf-8") == '{"sentinel": "keep"}'
+
+
 def test_version_change_records_a_deployment_and_reprobes(tmp_path) -> None:
     recorder = Recorder()
     service = make_service()
