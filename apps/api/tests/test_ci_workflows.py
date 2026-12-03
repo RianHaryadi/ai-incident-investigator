@@ -145,6 +145,29 @@ def test_backend_database_url_matches_the_postgres_service() -> None:
     )
 
 
+def test_backend_import_path_covers_the_repository_root() -> None:
+    """The backend tests import the top-level ``scripts`` package.
+
+    The job runs pytest from ``apps/api``, so the repository root must be on
+    the import path or five test modules fail to collect with
+    ``No module named 'scripts'``. The path is derived from the GitHub
+    workspace, never from a hardcoded runner directory.
+    """
+
+    backend = CI["jobs"]["backend"]
+
+    pythonpath = backend["env"]["PYTHONPATH"]
+    entries = pythonpath.split(":")
+
+    assert "${{ github.workspace }}" in entries
+    assert "${{ github.workspace }}/apps/api" in entries
+
+    # No runner-specific absolute path: the workspace moves between runners.
+    for entry in entries:
+        assert not entry.startswith("/home/runner")
+        assert not entry.startswith("/Users/")
+
+
 def test_ci_backend_job_does_not_require_docker_compose() -> None:
     commands = _run_commands(CI["jobs"]["backend"])
 

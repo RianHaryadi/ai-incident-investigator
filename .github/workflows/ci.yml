@@ -37,6 +37,10 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql+psycopg://incident_ci:incident_ci_password@localhost:5432/incident_ci_db
+      # The backend tests import the repository-root `scripts` package, but
+      # the job runs pytest from `apps/api`. Both roots go on the import path;
+      # the workspace context is used because the runner directory moves.
+      PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/apps/api
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
