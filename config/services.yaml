@@ -71,4 +71,7 @@ services:
       - name: api-health
         path: /api/health
         expect_json:
-          database: ok
+          data:
+            status: ok
+            checks:
+              database: ok
