@@ -30,7 +30,10 @@ from typing import Any
 
 import httpx
 
+from app.core.logging import get_logger
 from app.smoke.registry import SmokeCheck, SmokeService
+
+logger = get_logger(__name__)
 
 REASON_TIMEOUT = "timeout"
 REASON_CONNECT_ERROR = "connect_error"
@@ -398,9 +401,14 @@ class VersionStore:
         try:
             decoded = json.loads(raw)
         except ValueError:
+            logger.warning("Smoke version state ignored: invalid JSON")
             self._data = {}
             return
         if not isinstance(decoded, dict):
+            logger.warning(
+                "Smoke version state ignored: expected JSON object, got %s",
+                type(decoded).__name__,
+            )
             self._data = {}
             return
         self._data = {

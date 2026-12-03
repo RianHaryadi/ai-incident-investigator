@@ -8,6 +8,7 @@ of a live service.
 from __future__ import annotations
 
 import json
+import logging
 
 import httpx
 import pytest
@@ -601,20 +602,57 @@ def test_version_store_persists_and_reloads(tmp_path) -> None:
     assert reloaded.get(service, check) == "1.0.0"
 
 
-@pytest.mark.parametrize("raw", ["[]", "null", '"v1"', "42", "true"])
-def test_version_store_treats_valid_non_object_json_as_empty(tmp_path, raw) -> None:
+def test_version_store_warns_when_malformed_json_is_ignored(tmp_path, caplog) -> None:
+    path = tmp_path / "private-name.json"
+    path.write_text("{secret malformed", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="app.smoke.probe"):
+        assert VersionStore(path).get(make_service(), make_check()) is None
+
+    assert caplog.messages == ["Smoke version state ignored: invalid JSON"]
+    assert "private-name" not in caplog.text
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("raw", "type_name"),
+    [("[]", "list"), ("null", "NoneType"), ('"secret"', "str"), ("42", "int"), ("true", "bool")],
+)
+def test_version_store_treats_valid_non_object_json_as_empty(
+    tmp_path, caplog, raw, type_name
+) -> None:
     path = tmp_path / "versions.json"
     path.write_text(raw, encoding="utf-8")
     service = make_service()
     check = make_check()
     store = VersionStore(path)
 
-    assert store.get(service, check) is None
-    store.set(service, check, "2.0.0")
+    with caplog.at_level(logging.WARNING, logger="app.smoke.probe"):
+        assert store.get(service, check) is None
+        store.set(service, check, "2.0.0")
 
+    assert caplog.messages == [
+        f"Smoke version state ignored: expected JSON object, got {type_name}"
+    ]
+    assert "versions.json" not in caplog.text
+    assert "secret" not in caplog.text
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "demo-svc|prod|health": "2.0.0"
     }
+
+
+def test_version_store_missing_file_and_valid_object_are_silent(tmp_path, caplog) -> None:
+    service = make_service()
+    check = make_check()
+    missing = tmp_path / "missing.json"
+    valid = tmp_path / "valid.json"
+    valid.write_text('{"demo-svc|prod|health": "1.0.0"}', encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="app.smoke.probe"):
+        assert VersionStore(missing).get(service, check) is None
+        assert VersionStore(valid).get(service, check) == "1.0.0"
+
+    assert caplog.records == []
 
 
 def test_version_store_survives_a_corrupt_file(tmp_path) -> None:
