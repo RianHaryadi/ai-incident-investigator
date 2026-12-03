@@ -10,7 +10,12 @@
 # start with `${VAR:?message}` when the variable is unset. There is no demo
 # password and no demo provider anywhere in this file.
 #
+# Images are prebuilt and published to GHCR by .github/workflows/publish.yml;
+# this stack never builds anything on the host. API_IMAGE and WEB_IMAGE point
+# at the published tags (use the immutable commit SHA tag in production).
+#
 # Required environment (from the platform's secret store):
+#   API_IMAGE, WEB_IMAGE,
 #   POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD, DATABASE_URL,
 #   LLM_PROVIDER, LLM_MODEL, LLM_API_KEY,
 #   INGEST_API_KEY, OPERATOR_API_KEY,
@@ -53,10 +58,8 @@ services:
   # One-shot schema migration. The API starts only after it exits 0, so a
   # failed migration can never leave the API serving against an old schema.
   migrate:
-    build:
-      context: ..
-      dockerfile: infra/docker/api.Dockerfile
-      target: runtime
+    image: ${API_IMAGE:?API_IMAGE is required}
+    pull_policy: always
     command: ["alembic", "upgrade", "head"]
     environment:
       # Same production safety envelope as the API: the backend refuses to
@@ -88,10 +91,8 @@ services:
       - default
 
   api:
-    build:
-      context: ..
-      dockerfile: infra/docker/api.Dockerfile
-      target: runtime
+    image: ${API_IMAGE:?API_IMAGE is required}
+    pull_policy: always
     environment:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
@@ -147,10 +148,8 @@ services:
       - investigator
 
   smoke:
-    build:
-      context: ..
-      dockerfile: infra/docker/api.Dockerfile
-      target: runtime
+    image: ${API_IMAGE:?API_IMAGE is required}
+    pull_policy: always
     command: ["python", "-m", "scripts.run_smoke"]
     environment:
       APP_ENV: production
@@ -168,10 +167,8 @@ services:
       - default
 
   scheduler:
-    build:
-      context: ..
-      dockerfile: infra/docker/api.Dockerfile
-      target: runtime
+    image: ${API_IMAGE:?API_IMAGE is required}
+    pull_policy: always
     command: ["python", "-m", "scripts.run_scheduler"]
     environment:
       APP_ENV: production
@@ -189,10 +186,8 @@ services:
       - default
 
   web:
-    build:
-      context: ..
-      dockerfile: infra/docker/web.Dockerfile
-      target: prod
+    image: ${WEB_IMAGE:?WEB_IMAGE is required}
+    pull_policy: always
     environment:
       # Startup fails when either value is empty; the password is never
       # printed and never written to disk in clear text.
