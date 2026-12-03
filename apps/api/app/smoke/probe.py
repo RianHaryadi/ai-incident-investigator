@@ -368,6 +368,9 @@ class VersionStore:
         except ValueError:
             self._data = {}
             return
+        if not isinstance(decoded, dict):
+            self._data = {}
+            return
         self._data = {
             str(key): str(value)
             for key, value in decoded.items()

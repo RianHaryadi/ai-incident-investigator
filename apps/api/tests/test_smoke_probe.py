@@ -7,6 +7,8 @@ of a live service.
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -544,6 +546,22 @@ def test_version_store_persists_and_reloads(tmp_path) -> None:
 
     reloaded = VersionStore(path)
     assert reloaded.get(service, check) == "1.0.0"
+
+
+@pytest.mark.parametrize("raw", ["[]", "null", '"v1"', "42", "true"])
+def test_version_store_treats_valid_non_object_json_as_empty(tmp_path, raw) -> None:
+    path = tmp_path / "versions.json"
+    path.write_text(raw, encoding="utf-8")
+    service = make_service()
+    check = make_check()
+    store = VersionStore(path)
+
+    assert store.get(service, check) is None
+    store.set(service, check, "2.0.0")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "demo-svc|prod|health": "2.0.0"
+    }
 
 
 def test_version_store_survives_a_corrupt_file(tmp_path) -> None:

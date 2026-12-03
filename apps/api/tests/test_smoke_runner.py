@@ -486,6 +486,41 @@ def test_first_version_is_a_baseline_and_records_no_deployment(tmp_path) -> None
     }
 
 
+def test_non_object_state_is_replaced_with_baseline_without_deployment(tmp_path) -> None:
+    recorder = Recorder()
+    service = make_service()
+    check = service.checks[0]
+    state_path = tmp_path / "versions.json"
+    state_path.write_text("[]", encoding="utf-8")
+    store = VersionStore(state_path)
+    result = ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+        version="1.0.0",
+    )
+
+    with recorder.client() as client:
+        handle_version(
+            client,
+            service,
+            check,
+            result,
+            store,
+            "http://api:8000",
+            settings=settings_for(),
+        )
+
+    assert recorder.bodies(DEPLOYMENTS_PATH) == []
+    assert json.loads(state_path.read_text(encoding="utf-8")) == {
+        "demo-svc|prod|health": "1.0.0"
+    }
+
+
 def test_corrupt_state_is_replaced_with_a_baseline_without_deployment(tmp_path) -> None:
     recorder = Recorder()
     service = make_service()
