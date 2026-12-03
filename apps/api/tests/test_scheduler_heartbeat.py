@@ -10,6 +10,16 @@ from types import SimpleNamespace
 from scripts import run_scheduler
 
 
+def test_scheduler_defaults_poll_every_minute_without_narrowing_detection_window(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("SCHEDULER_INTERVAL_SECONDS", raising=False)
+    monkeypatch.delenv("SCHEDULER_WINDOW_SECONDS", raising=False)
+
+    assert run_scheduler.INTERVAL == 60
+    assert run_scheduler.WINDOW == 300
+
+
 class Response:
     def __init__(self, payload: dict) -> None:
         self._body = io.BytesIO(json.dumps(payload).encode())

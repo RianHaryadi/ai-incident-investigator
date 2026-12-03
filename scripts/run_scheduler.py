@@ -2,7 +2,7 @@
 
 Runs inside the compose network. Enable via compose profile `scheduler`.
 Env: SCHEDULER_API_URL (default http://api:8000),
-     SCHEDULER_INTERVAL_SECONDS (default 300),
+     SCHEDULER_INTERVAL_SECONDS (default 60),
      SCHEDULER_WINDOW_SECONDS (default 300).
 """
 
@@ -21,7 +21,7 @@ from app.core.config import Settings
 from app.services import alerting
 
 API_URL = os.environ.get("SCHEDULER_API_URL", "http://api:8000").rstrip("/")
-INTERVAL = int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "300"))
+INTERVAL = int(os.environ.get("SCHEDULER_INTERVAL_SECONDS", "60"))
 WINDOW = int(os.environ.get("SCHEDULER_WINDOW_SECONDS", "300"))
 # POST /api/v1/detection/run is a mutation endpoint: it requires the operator
 # credential whenever one is configured. Without this header the scheduler

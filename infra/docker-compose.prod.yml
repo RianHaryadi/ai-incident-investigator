@@ -175,7 +175,7 @@ services:
     environment:
       APP_ENV: production
       SCHEDULER_API_URL: http://api:8000
-      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-300}
+      SCHEDULER_INTERVAL_SECONDS: ${SCHEDULER_INTERVAL_SECONDS:-60}
       SCHEDULER_WINDOW_SECONDS: ${SCHEDULER_WINDOW_SECONDS:-300}
       # POST /api/v1/detection/run is a mutation endpoint: without the
       # operator credential the scheduler gets 401 in every deployment.
