@@ -91,6 +91,8 @@ class SmokeRunnerSettings(BaseSettings):
     # The ingest credential is optional: without it the API keeps its local
     # open behaviour.
     ingest_api_key: str | None = Settings.model_fields["ingest_api_key"].default
+    # Optional external dead-man endpoint. Empty/unset disables pinging.
+    smoke_deadman_url: str | None = None
 
 
 # Either settings object works: both expose the same attribute names.
@@ -114,6 +116,28 @@ def ingest_headers(ingest_key: str | None) -> dict[str, str]:
     if ingest_key:
         headers["X-Ingest-Key"] = ingest_key
     return headers
+
+
+DEADMAN_TIMEOUT_SECONDS = 3.0
+
+
+def ping_deadman(client: httpx.Client, url: str | None) -> bool:
+    """Best-effort GET; never log URL, query, headers, body, or exception text."""
+
+    if not (url or "").strip():
+        return False
+    try:
+        response = client.get(url, timeout=DEADMAN_TIMEOUT_SECONDS)
+    except httpx.HTTPError as exc:
+        print(f"smoke: dead-man failed ({type(exc).__name__})", flush=True)
+        return False
+    if response.status_code >= 400:
+        print(
+            f"smoke: dead-man rejected with HTTP {response.status_code}",
+            flush=True,
+        )
+        return False
+    return True
 
 
 def post_metrics(
@@ -259,6 +283,7 @@ def run_cycle(
     ingest_key: str | None = None,
     due: dict[tuple[str, str], float] | None = None,
     now: Callable[[], float] = time.monotonic,
+    deadman_url: str | None = None,
 ) -> list[ProbeResult]:
     """Probe every service that is due and report one metric batch.
 
@@ -306,7 +331,9 @@ def run_cycle(
             results.append(result)
 
     points.extend(metric_points(results))
-    post_metrics(client, base_url, points, ingest_key=ingest_key)
+    metrics_ok = post_metrics(client, base_url, points, ingest_key=ingest_key)
+    if metrics_ok:
+        ping_deadman(client, deadman_url)
     return results
 
 
@@ -337,6 +364,7 @@ def run_forever(
                 base_url,
                 ingest_key=ingest_key,
                 due=due,
+                deadman_url=getattr(settings, "smoke_deadman_url", None),
             )
         except Exception as exc:  # noqa: BLE001 - the loop must survive
             print(f"smoke: cycle failed ({type(exc).__name__})", flush=True)
@@ -387,6 +415,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 store,
                 args.api_url,
                 ingest_key=settings.ingest_api_key,
+                deadman_url=getattr(settings, "smoke_deadman_url", None),
             )
             return 0
         run_forever(

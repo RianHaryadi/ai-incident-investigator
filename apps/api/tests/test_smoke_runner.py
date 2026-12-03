@@ -35,6 +35,7 @@ from scripts.run_smoke import (  # noqa: E402
     handle_version,
     load_smoke_settings,
     parse_args,
+    ping_deadman,
     post_deployment,
     post_metrics,
     run_cycle,
@@ -185,6 +186,45 @@ def test_post_metrics_reports_a_transport_failure_without_raising() -> None:
 
     with recorder.client() as client:
         assert post_metrics(client, "http://api:8000", [{"a": 1}]) is False
+
+
+def test_deadman_disabled_does_not_request() -> None:
+    recorder = Recorder()
+    with recorder.client() as client:
+        assert ping_deadman(client, "") is False
+        assert ping_deadman(client, None) is False
+    assert recorder.requests == []
+
+
+def test_deadman_success_uses_get_and_short_timeout() -> None:
+    recorder = Recorder(respond=lambda request: httpx.Response(204))
+    with recorder.client() as client:
+        assert ping_deadman(client, "https://deadman.example/ping") is True
+    request = recorder.requests[0]
+    assert request.method == "GET"
+    assert str(request.url) == "https://deadman.example/ping"
+
+
+def test_deadman_http_failure_is_secret_safe(capsys) -> None:
+    marker = "deadman-secret-marker"
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(503, text=marker)
+    )
+    with recorder.client() as client:
+        assert ping_deadman(client, f"https://deadman.example/ping?token={marker}") is False
+    output = capsys.readouterr()
+    assert marker not in output.out
+    assert marker not in output.err
+    assert "503" in output.out
+
+
+def test_deadman_transport_failure_does_not_raise() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("deadman offline", request=request)
+
+    recorder = Recorder(respond=respond)
+    with recorder.client() as client:
+        assert ping_deadman(client, "https://deadman.example/ping") is False
 
 
 def test_post_deployment_sends_the_documented_payload() -> None:
@@ -560,6 +600,72 @@ def test_successful_deployment_post_stores_the_new_version(tmp_path) -> None:
         )
 
     assert store.get(service, check) == "2.0.0"
+
+
+def test_cycle_pings_once_after_successful_metrics_post(tmp_path) -> None:
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(
+            204 if request.url.path == "/deadman" else 200,
+            json={} if request.url.path != "/deadman" else None,
+        )
+    )
+    with recorder.client() as client:
+        run_cycle(
+            client,
+            make_registry(),
+            settings_for(),
+            VersionStore(tmp_path / "versions.json"),
+            "http://api:8000",
+            deadman_url="http://deadman.local/deadman",
+        )
+    deadman = [r for r in recorder.requests if r.url.path == "/deadman"]
+    assert len(deadman) == 1
+    assert deadman[0].method == "GET"
+
+
+def test_cycle_does_not_ping_when_metrics_post_returns_false(tmp_path) -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == METRICS_PATH:
+            return httpx.Response(503, text="metrics down")
+        return httpx.Response(204)
+
+    recorder = Recorder(respond=respond)
+    with recorder.client() as client:
+        run_cycle(
+            client,
+            make_registry(),
+            settings_for(),
+            VersionStore(tmp_path / "versions.json"),
+            "http://api:8000",
+            deadman_url="http://deadman.local/deadman",
+        )
+    assert not [r for r in recorder.requests if r.url.path == "/deadman"]
+
+
+def test_cycle_does_not_ping_when_probe_cycle_raises(tmp_path, monkeypatch) -> None:
+    import scripts.run_smoke as runner
+
+    def raise_probe(*args, **kwargs):
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(runner, "_probe", raise_probe)
+    recorder = Recorder()
+    with recorder.client() as client:
+        with pytest.raises(RuntimeError):
+            run_cycle(
+                client,
+                make_registry(),
+                settings_for(),
+                VersionStore(tmp_path / "versions.json"),
+                "http://api:8000",
+                deadman_url="http://deadman.local/deadman",
+            )
+    assert not [r for r in recorder.requests if r.url.path == "/deadman"]
+
+
+def test_runner_settings_reads_deadman_env(monkeypatch) -> None:
+    monkeypatch.setenv("SMOKE_DEADMAN_URL", "https://deadman.example/ping")
+    assert load_smoke_settings().smoke_deadman_url == "https://deadman.example/ping"
 
 
 def test_run_cycle_probes_due_services_and_posts_metrics(tmp_path) -> None:

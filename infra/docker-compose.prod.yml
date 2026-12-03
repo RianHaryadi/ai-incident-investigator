@@ -157,6 +157,7 @@ services:
       SMOKE_API_URL: http://api:8000
       SMOKE_VERSION_STATE_PATH: /var/lib/investigator-smoke/versions.json
       INGEST_API_KEY: ${INGEST_API_KEY:?INGEST_API_KEY is required}
+      SMOKE_DEADMAN_URL: ${SMOKE_DEADMAN_URL:-}
     depends_on:
       api:
         condition: service_healthy
