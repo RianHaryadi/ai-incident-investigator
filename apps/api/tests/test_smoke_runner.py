@@ -1049,16 +1049,16 @@ def test_cycle_does_not_ping_when_probe_cycle_raises(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(runner, "_probe", raise_probe)
     recorder = Recorder()
     with recorder.client() as client:
-        with pytest.raises(RuntimeError):
-            run_cycle(
-                client,
-                make_registry(),
-                settings_for(),
-                VersionStore(tmp_path / "versions.json"),
-                "http://api:8000",
-                deadman_url="http://deadman.local/deadman",
-            )
-    assert not [r for r in recorder.requests if r.url.path == "/deadman"]
+        run_cycle(
+            client,
+            make_registry(),
+            settings_for(),
+            VersionStore(tmp_path / "versions.json"),
+            "http://api:8000",
+            deadman_url="http://deadman.local/deadman",
+        )
+    assert len([r for r in recorder.requests if r.url.path == "/deadman"]) == 1
+    assert len(recorder.bodies(METRICS_PATH)) == 1
 
 
 def test_check_metrics_can_authorize_due_deadman_without_heartbeat(tmp_path) -> None:
@@ -1081,6 +1081,121 @@ def test_check_metrics_can_authorize_due_deadman_without_heartbeat(tmp_path) -> 
 def test_runner_settings_reads_deadman_env(monkeypatch) -> None:
     monkeypatch.setenv("SMOKE_DEADMAN_URL", "https://deadman.example/ping")
     assert load_smoke_settings().smoke_deadman_url == "https://deadman.example/ping"
+
+
+def _two_check_registry() -> SmokeRegistry:
+    from app.smoke.registry import parse_registry
+
+    return parse_registry(
+        REGISTRY_YAML.replace(
+            "      - name: health\n        path: /api/health\n        expect_json:\n          status: ok\n",
+            "      - name: first\n        path: /first\n        expect_json:\n          status: ok\n      - name: second\n        path: /second\n        expect_json:\n          status: ok\n",
+        )
+    )
+
+
+def _probe_result(check_name: str) -> ProbeResult:
+    return ProbeResult(
+        service_name="demo-svc",
+        environment="prod",
+        check_name=check_name,
+        passed=True,
+        status_code=200,
+        duration_ms=5,
+        reason=None,
+    )
+
+
+def test_probe_exception_keeps_sibling_metrics_and_safe_log(tmp_path, monkeypatch, capsys) -> None:
+    import scripts.run_smoke as runner
+
+    def probe(client, service, check, settings):
+        if check.name == "first":
+            raise RuntimeError("https://secret.invalid/?token=probe-marker")
+        return _probe_result(check.name)
+
+    monkeypatch.setattr(runner, "_probe", probe)
+    recorder = Recorder()
+    with recorder.client() as client:
+        results = run_cycle(
+            client, _two_check_registry(), settings_for(),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000"
+        )
+
+    assert [result.check_name for result in results] == ["second"]
+    metrics = recorder.bodies(METRICS_PATH)
+    assert len(metrics) == 1
+    names = {point["labels"].get("check") for point in metrics[0]["points"]}
+    assert "second" in names
+    assert "first" not in names
+    output = capsys.readouterr().out
+    assert "first" in output
+    assert "RuntimeError" in output
+    assert "probe-marker" not in output
+    assert "secret.invalid" not in output
+
+
+def test_handle_version_exception_keeps_sibling_metrics(tmp_path, monkeypatch) -> None:
+    import scripts.run_smoke as runner
+
+    monkeypatch.setattr(runner, "_probe", lambda *args: _probe_result(args[2].name))
+    original = runner.handle_version
+
+    def handle(*args, **kwargs):
+        if args[2].name == "first":
+            raise ValueError("token=version-marker")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "handle_version", handle)
+    recorder = Recorder()
+    with recorder.client() as client:
+        results = run_cycle(
+            client, _two_check_registry(), settings_for(),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000"
+        )
+
+    assert [result.check_name for result in results] == ["second"]
+    metrics = recorder.bodies(METRICS_PATH)
+    assert len(metrics) == 1
+    assert any(point["labels"].get("check") == "second" for point in metrics[0]["points"])
+
+
+def test_all_check_exceptions_post_heartbeat_only(tmp_path, monkeypatch) -> None:
+    import scripts.run_smoke as runner
+
+    monkeypatch.setattr(
+        runner, "_probe", lambda *args: (_ for _ in ()).throw(RuntimeError("secret"))
+    )
+    recorder = Recorder()
+    with recorder.client() as client:
+        results = run_cycle(
+            client, _two_check_registry(), settings_for(),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000"
+        )
+
+    assert results == []
+    points = recorder.bodies(METRICS_PATH)[0]["points"]
+    assert {point["metric_name"] for point in points} == {"smoke_runner_heartbeat"}
+
+
+def test_exceptional_sibling_still_allows_deadman_after_batch(tmp_path, monkeypatch) -> None:
+    import scripts.run_smoke as runner
+
+    monkeypatch.setattr(
+        runner, "_probe", lambda *args: _probe_result(args[2].name)
+        if args[2].name == "second"
+        else (_ for _ in ()).throw(RuntimeError("secret")),
+    )
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(204 if request.url.path == "/deadman" else 200)
+    )
+    with recorder.client() as client:
+        run_cycle(
+            client, _two_check_registry(), settings_for(),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000",
+            deadman_url="http://deadman.local/deadman",
+        )
+    assert len([request for request in recorder.requests if request.url.path == "/deadman"]) == 1
 
 
 def test_run_cycle_probes_due_services_and_posts_metrics(tmp_path) -> None:

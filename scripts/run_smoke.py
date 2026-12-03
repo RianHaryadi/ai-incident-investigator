@@ -355,18 +355,27 @@ def run_cycle(
         schedule[key] = current + tier_interval_seconds(service.tier, settings)
 
         for check in service.checks:
-            result = _probe(client, service, check, settings)
-            result = handle_version(
-                client,
-                service,
-                check,
-                result,
-                store,
-                base_url,
-                ingest_key=ingest_key,
-                settings=settings,
-                recheck=lambda: _probe(client, service, check, settings),
-            )
+            try:
+                result = _probe(client, service, check, settings)
+                result = handle_version(
+                    client,
+                    service,
+                    check,
+                    result,
+                    store,
+                    base_url,
+                    ingest_key=ingest_key,
+                    settings=settings,
+                    recheck=lambda: _probe(client, service, check, settings),
+                )
+            except Exception as exc:  # noqa: BLE001 - isolate one check only
+                print(
+                    f"smoke: check failed service={service.name} "
+                    f"environment={service.environment} check={check.name} "
+                    f"error={type(exc).__name__}",
+                    flush=True,
+                )
+                continue
             results.append(result)
 
     points.extend(metric_points(results))
