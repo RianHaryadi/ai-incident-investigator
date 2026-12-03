@@ -93,6 +93,126 @@ def test_probe_passes_when_status_and_body_match() -> None:
     assert result.duration_ms >= 1
 
 
+def test_probe_matches_nested_json_dict_as_recursive_subset() -> None:
+    service = make_service()
+    check = make_check(expect_json={"health": {"database": "ok"}})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "health": {
+                    "database": "ok",
+                    "disk": "ok",
+                    "memory": {"status": "ok", "usedMb": 42},
+                },
+                "timestamp": "2026-12-03T00:00:00Z",
+            },
+        )
+
+    result = probe_check(client_for(handler), service=service, check=check, retries=0)
+
+    assert result.passed is True
+    assert result.reason is None
+
+
+@pytest.mark.parametrize(
+    ("expected", "actual"),
+    [
+        (
+            {"status": "ok"},
+            {
+                "status": "ok",
+                "app": "Hermes Office",
+                "timestamp": "2026-12-03T00:00:00Z",
+            },
+        ),
+        (
+            {"database": "ok"},
+            {
+                "database": "ok",
+                "disk": "ok",
+                "telegram": "ok",
+                "memory": "ok",
+                "uptimeSeconds": 123,
+            },
+        ),
+    ],
+)
+def test_probe_ignores_extra_top_level_health_keys(expected, actual) -> None:
+    service = make_service()
+    check = make_check(expect_json=expected)
+
+    result = probe_check(
+        client_for(lambda request: httpx.Response(200, json=actual)),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is True
+
+
+def test_probe_reports_nested_wrong_value_with_dotted_path() -> None:
+    service = make_service()
+    check = make_check(expect_json={"health": {"database": "ok"}})
+
+    result = probe_check(
+        client_for(
+            lambda request: httpx.Response(
+                200, json={"health": {"database": "down"}}
+            )
+        ),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is False
+    assert result.reason == REASON_ASSERTION_FAILED
+    assert "health.database" in result.detail
+    assert "down" in result.detail
+    assert "ok" in result.detail
+
+
+def test_probe_reports_nested_missing_key_with_dotted_path() -> None:
+    service = make_service()
+    check = make_check(expect_json={"health": {"database": "ok"}})
+
+    result = probe_check(
+        client_for(lambda request: httpx.Response(200, json={"health": {"disk": "ok"}})),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is False
+    assert result.reason == REASON_ASSERTION_FAILED
+    assert "health.database" in result.detail
+
+
+@pytest.mark.parametrize(
+    ("expected", "actual", "passes"),
+    [
+        (["ok", "ready"], ["ok", "ready"], True),
+        (["ok", "ready"], ["ready", "ok"], False),
+        ([{"status": "ok"}], [{"status": "ok", "extra": True}], False),
+    ],
+)
+def test_probe_compares_lists_as_exact_whole_values(expected, actual, passes) -> None:
+    service = make_service()
+    check = make_check(expect_json={"checks": expected})
+
+    result = probe_check(
+        client_for(lambda request: httpx.Response(200, json={"checks": actual})),
+        service=service,
+        check=check,
+        retries=0,
+    )
+
+    assert result.passed is passes
+
+
 def test_probe_reports_bad_status() -> None:
     service = make_service()
     check = make_check()

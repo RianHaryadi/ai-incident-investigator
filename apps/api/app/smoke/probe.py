@@ -100,16 +100,25 @@ def extract_version(payload: Any, path: str) -> str | None:
     return None
 
 
-def _json_matches(body: Any, expected: dict[str, Any]) -> tuple[bool, str]:
-    """Subset match: every expected key must be present with that value."""
+def _json_matches(
+    body: Any, expected: dict[str, Any], path: str = ""
+) -> tuple[bool, str]:
+    """Recursively subset-match dictionaries; compare other JSON values exactly."""
 
     if not isinstance(body, dict):
-        return False, "response body is not a JSON object"
+        location = path or "response body"
+        return False, f"{location} is not a JSON object"
     for key, value in expected.items():
+        location = f"{path}.{key}" if path else key
         if key not in body:
-            return False, f"missing key {key!r}"
-        if body[key] != value:
-            return False, f"key {key!r} is {body[key]!r}, expected {value!r}"
+            return False, f"missing key {location!r}"
+        actual = body[key]
+        if isinstance(value, dict):
+            matched, detail = _json_matches(actual, value, location)
+            if not matched:
+                return False, detail
+        elif actual != value:
+            return False, f"key {location!r} is {actual!r}, expected {value!r}"
     return True, ""
 
 
