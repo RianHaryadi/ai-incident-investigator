@@ -1189,10 +1189,73 @@ def test_handle_version_exception_keeps_sibling_metrics(tmp_path, monkeypatch) -
             VersionStore(tmp_path / "versions.json"), "http://api:8000"
         )
 
-    assert [result.check_name for result in results] == ["second"]
+    # The probe already produced a result, so a later version failure must
+    # not swallow that check's metrics.
+    assert [result.check_name for result in results] == ["first", "second"]
     metrics = recorder.bodies(METRICS_PATH)
     assert len(metrics) == 1
     assert any(point["labels"].get("check") == "second" for point in metrics[0]["points"])
+
+
+def test_handle_version_failure_keeps_the_original_failed_probe_result(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A version failure must not lose the probe's own failure signal."""
+
+    import scripts.run_smoke as runner
+
+    failed = ProbeResult(
+        service_name="demo-svc",
+        environment="prod",
+        check_name="first",
+        passed=False,
+        status_code=503,
+        duration_ms=7,
+        reason="bad_status",
+    )
+
+    def probe(client, service, check, settings):
+        if check.name == "first":
+            return failed
+        return _probe_result(check.name)
+
+    monkeypatch.setattr(runner, "_probe", probe)
+    original = runner.handle_version
+
+    def handle(*args, **kwargs):
+        if args[2].name == "first":
+            raise ValueError("token=version-marker")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "handle_version", handle)
+    recorder = Recorder()
+    with recorder.client() as client:
+        results = run_cycle(
+            client, _two_check_registry(), settings_for(),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000"
+        )
+
+    assert [result.check_name for result in results] == ["first", "second"]
+    assert results[0] is failed
+
+    metrics = recorder.bodies(METRICS_PATH)
+    assert len(metrics) == 1
+    failed_points = [
+        point
+        for point in metrics[0]["points"]
+        if point["metric_name"] == "smoke_check_failed"
+        and point["labels"].get("check") == "first"
+    ]
+    assert len(failed_points) == 1
+    assert failed_points[0]["value"] == 1
+    assert failed_points[0]["labels"]["status_code"] == "503"
+    assert failed_points[0]["labels"]["reason"] == "bad_status"
+
+    output = capsys.readouterr().out
+    assert "first" in output
+    assert "ValueError" in output
+    assert "version-marker" not in output
+    assert "token=" not in output
 
 
 def test_all_check_exceptions_post_heartbeat_only(tmp_path, monkeypatch) -> None:

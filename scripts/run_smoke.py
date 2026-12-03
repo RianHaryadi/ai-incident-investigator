@@ -355,9 +355,23 @@ def run_cycle(
         schedule[key] = current + tier_interval_seconds(service.tier, settings)
 
         for check in service.checks:
+            # Two separate boundaries on purpose. A probe that blows up has no
+            # result to report, so the check is skipped. A probe that answered
+            # but whose version handling failed still has a real outcome, and
+            # dropping it would hide the failure the check just observed.
             try:
                 result = _probe(client, service, check, settings)
-                result = handle_version(
+            except Exception as exc:  # noqa: BLE001 - isolate one check only
+                print(
+                    f"smoke: probe failed service={service.name} "
+                    f"environment={service.environment} check={check.name} "
+                    f"error={type(exc).__name__}",
+                    flush=True,
+                )
+                continue
+
+            try:
+                versioned = handle_version(
                     client,
                     service,
                     check,
@@ -368,15 +382,16 @@ def run_cycle(
                     settings=settings,
                     recheck=lambda: _probe(client, service, check, settings),
                 )
-            except Exception as exc:  # noqa: BLE001 - isolate one check only
+            except Exception as exc:  # noqa: BLE001 - keep the probe result
                 print(
-                    f"smoke: check failed service={service.name} "
+                    f"smoke: version handling failed service={service.name} "
                     f"environment={service.environment} check={check.name} "
                     f"error={type(exc).__name__}",
                     flush=True,
                 )
+                results.append(result)
                 continue
-            results.append(result)
+            results.append(versioned)
 
     points.extend(metric_points(results))
     if points:
