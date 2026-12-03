@@ -35,6 +35,7 @@ from app.smoke.probe import (
     ProbeResult,
     VersionStore,
     heartbeat_point,
+    internal_error_result,
     metric_points,
     probe_check,
 )
@@ -356,17 +357,25 @@ def run_cycle(
 
         for check in service.checks:
             # Two separate boundaries on purpose. A probe that blows up has no
-            # result to report, so the check is skipped. A probe that answered
-            # but whose version handling failed still has a real outcome, and
-            # dropping it would hide the failure the check just observed.
+            # answer, so the check is reported as an internal-error failure
+            # rather than silently disappearing from the metric stream. A probe
+            # that answered but whose version handling failed still has a real
+            # outcome, and dropping it would hide the failure the check just
+            # observed.
             try:
                 result = _probe(client, service, check, settings)
             except Exception as exc:  # noqa: BLE001 - isolate one check only
+                error_type = type(exc).__name__
                 print(
                     f"smoke: probe failed service={service.name} "
                     f"environment={service.environment} check={check.name} "
-                    f"error={type(exc).__name__}",
+                    f"error={error_type}",
                     flush=True,
+                )
+                results.append(
+                    internal_error_result(
+                        service, check, error_type=error_type
+                    )
                 )
                 continue
 

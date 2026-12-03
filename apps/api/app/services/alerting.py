@@ -27,6 +27,7 @@ from app.providers.tickets import (
 from app.repositories import detection as detection_repository
 from app.repositories import investigations as investigation_repository
 from app.schemas.enums import InvestigationStatus
+from app.smoke.probe import FAILURE_REASONS
 
 logger = get_logger(__name__)
 
@@ -76,6 +77,22 @@ def build_ticket_request(
             }
         )
     )
+    # Why the checks failed. Only the closed set of probe reasons is trusted:
+    # the ingest endpoint is open to any producer holding the ingest key, so a
+    # free-text ``reason`` label must never reach a ticket.
+    failure_reasons = tuple(
+        sorted(
+            {
+                reason
+                for _, _, metric, _ in evidence
+                if metric is not None
+                and metric.metric_name == "smoke_check_failed"
+                and metric.value == 1
+                and isinstance((reason := metric.labels.get("reason")), str)
+                and reason in FAILURE_REASONS
+            }
+        )
+    )
     hypothesis = None
     for investigation in investigation_repository.list_investigations(
         session, incident.id
@@ -89,7 +106,8 @@ def build_ticket_request(
             break
     summary = (
         f"{incident.title}; rule={incident.rule_id}; "
-        f"failed_checks={','.join(failed_checks) or 'none'}"
+        f"failed_checks={','.join(failed_checks) or 'none'}; "
+        f"failure_reasons={','.join(failure_reasons) or 'none'}"
     )[:1000]
     base = (settings.ticket_incident_base_url or "").rstrip("/")
     incident_url = (

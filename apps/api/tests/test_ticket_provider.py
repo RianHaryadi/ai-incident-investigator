@@ -438,6 +438,150 @@ def test_request_assembly_does_not_wait_for_ai(db) -> None:
     assert built.incident_url == f"/api/v1/incidents/{incident.id}"
 
 
+def test_ticket_summary_names_the_internal_error_reason(db) -> None:
+    """A broken prober must be visible in the ticket, not just in the logs."""
+
+    from app.models import Incident, IncidentEvidence, MetricPoint, Service
+    from app.schemas.enums import Severity
+    from app.services.alerting import build_ticket_request
+
+    service = Service(name="checkout-api", environment="demo")
+    db.add(service)
+    db.flush()
+    incident = Incident(
+        service_id=service.id,
+        title="Smoke check failed",
+        severity=Severity.ERROR,
+        status="open",
+        started_at=BASE,
+        rule_id="smoke_check_failed",
+        occurrence_count=1,
+        last_detected_at=BASE,
+        fingerprint="internal-error-fingerprint",
+    )
+    db.add(incident)
+    db.flush()
+    point = MetricPoint(
+        service_id=service.id,
+        metric_name="smoke_check_failed",
+        value=1,
+        unit="boolean",
+        recorded_at=BASE,
+        labels={"check": "api-health", "reason": "internal_error"},
+    )
+    db.add(point)
+    db.flush()
+    db.add(IncidentEvidence(incident_id=incident.id, metric_point_id=point.id))
+    db.commit()
+
+    built = build_ticket_request(
+        db, incident_id=incident.id, event="create", settings=settings()
+    )
+
+    assert built.failed_checks == ("api-health",)
+    assert "failure_reasons=internal_error" in built.summary
+    assert built.idempotency_key == hashlib.sha256(
+        b"internal-error-fingerprint:none"
+    ).hexdigest()
+
+def test_ticket_summary_lists_normal_failure_reasons(db) -> None:
+    from app.models import Incident, IncidentEvidence, MetricPoint, Service
+    from app.schemas.enums import Severity
+    from app.services.alerting import build_ticket_request
+
+    service = Service(name="checkout-api", environment="demo")
+    db.add(service)
+    db.flush()
+    incident = Incident(
+        service_id=service.id,
+        title="Smoke check failed",
+        severity=Severity.ERROR,
+        status="open",
+        started_at=BASE,
+        rule_id="smoke_check_failed",
+        occurrence_count=1,
+        last_detected_at=BASE,
+        fingerprint="normal-failure-fingerprint",
+    )
+    db.add(incident)
+    db.flush()
+    points = [
+        MetricPoint(
+            service_id=service.id,
+            metric_name="smoke_check_failed",
+            value=1,
+            unit="boolean",
+            recorded_at=BASE,
+            labels={"check": "api-health", "reason": "timeout"},
+        ),
+        MetricPoint(
+            service_id=service.id,
+            metric_name="smoke_check_failed",
+            value=1,
+            unit="boolean",
+            recorded_at=BASE,
+            labels={"check": "api-page", "reason": "timeout"},
+        ),
+    ]
+    db.add_all(points)
+    db.flush()
+    db.add_all(
+        [IncidentEvidence(incident_id=incident.id, metric_point_id=p.id) for p in points]
+    )
+    db.commit()
+
+    built = build_ticket_request(
+        db, incident_id=incident.id, event="create", settings=settings()
+    )
+
+    assert built.failed_checks == ("api-health", "api-page")
+    assert "failure_reasons=timeout" in built.summary
+    # The reasons are deduplicated.
+    assert built.summary.count("timeout") == 1
+
+def test_ticket_summary_ignores_unknown_failure_reason_labels(db) -> None:
+    """An ingest client must not be able to inject free text into a ticket."""
+
+    from app.models import Incident, IncidentEvidence, MetricPoint, Service
+    from app.schemas.enums import Severity
+    from app.services.alerting import build_ticket_request
+
+    service = Service(name="checkout-api", environment="demo")
+    db.add(service)
+    db.flush()
+    incident = Incident(
+        service_id=service.id,
+        title="Smoke check failed",
+        severity=Severity.ERROR,
+        status="open",
+        started_at=BASE,
+        rule_id="smoke_check_failed",
+        occurrence_count=1,
+        last_detected_at=BASE,
+        fingerprint="unknown-reason-fingerprint",
+    )
+    db.add(incident)
+    db.flush()
+    point = MetricPoint(
+        service_id=service.id,
+        metric_name="smoke_check_failed",
+        value=1,
+        unit="boolean",
+        recorded_at=BASE,
+        labels={"check": "api-health", "reason": "https://evil.invalid/?token=leak"},
+    )
+    db.add(point)
+    db.flush()
+    db.add(IncidentEvidence(incident_id=incident.id, metric_point_id=point.id))
+    db.commit()
+
+    built = build_ticket_request(
+        db, incident_id=incident.id, event="create", settings=settings()
+    )
+
+    assert "evil.invalid" not in built.summary
+    assert "token=leak" not in built.summary
+
 def test_success_persists_non_null_ticket_fields_and_preserves_existing(db, monkeypatch) -> None:
     from app.models import Incident, Service
     from app.providers.tickets import TicketResult

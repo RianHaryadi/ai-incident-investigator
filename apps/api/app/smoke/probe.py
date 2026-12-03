@@ -37,6 +37,10 @@ REASON_CONNECT_ERROR = "connect_error"
 REASON_BAD_STATUS = "bad_status"
 REASON_ASSERTION_FAILED = "assertion_failed"
 REASON_BAD_REDIRECT = "bad_redirect"
+# The probe itself blew up before it could judge the service. It is a
+# monitoring fault, not a service fault, but the check is still not proven
+# healthy, so it is reported as a failed observation.
+REASON_INTERNAL_ERROR = "internal_error"
 
 FAILURE_REASONS = (
     REASON_TIMEOUT,
@@ -44,6 +48,7 @@ FAILURE_REASONS = (
     REASON_BAD_STATUS,
     REASON_ASSERTION_FAILED,
     REASON_BAD_REDIRECT,
+    REASON_INTERNAL_ERROR,
 )
 
 METRIC_FAILED = "smoke_check_failed"
@@ -84,6 +89,33 @@ def _iso_now() -> str:
         datetime.now(timezone.utc)
         .isoformat(timespec="milliseconds")
         .replace("+00:00", "Z")
+    )
+
+
+def internal_error_result(
+    service: SmokeService,
+    check: SmokeCheck,
+    *,
+    error_type: str,
+    duration_ms: int = 0,
+) -> ProbeResult:
+    """A failed observation for a probe that raised instead of answering.
+
+    The check could not be judged, so it is reported as failed (never as a
+    missing observation). Only the exception *type* is kept: a message may
+    carry a URL, a token or a response body, and none of that may leave the
+    process.
+    """
+
+    return ProbeResult(
+        service_name=service.name,
+        environment=service.environment,
+        check_name=check.name,
+        passed=False,
+        status_code=None,
+        duration_ms=max(0, duration_ms),
+        reason=REASON_INTERNAL_ERROR,
+        detail=error_type,
     )
 
 

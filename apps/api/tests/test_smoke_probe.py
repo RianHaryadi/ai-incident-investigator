@@ -12,6 +12,7 @@ import json
 import httpx
 import pytest
 
+from app.smoke import probe as probe_module
 from app.smoke.probe import (
     FAILURE_REASONS,
     METRIC_DURATION,
@@ -382,7 +383,59 @@ def test_failure_reasons_are_a_closed_set() -> None:
         REASON_BAD_STATUS,
         REASON_ASSERTION_FAILED,
         REASON_BAD_REDIRECT,
+        probe_module.REASON_INTERNAL_ERROR,
     }
+
+def test_internal_error_is_a_declared_failure_reason() -> None:
+    assert probe_module.REASON_INTERNAL_ERROR == "internal_error"
+
+def test_internal_error_result_is_a_failed_observation_without_secrets() -> None:
+    """A probe that blew up is a failed observation, not a missing one."""
+
+    service = make_service()
+    check = make_check()
+
+    result = probe_module.internal_error_result(
+        service,
+        check,
+        error_type="RuntimeError",
+        duration_ms=7,
+    )
+
+    assert result.passed is False
+    assert result.reason == probe_module.REASON_INTERNAL_ERROR
+    assert result.status_code is None
+    assert result.duration_ms == 7
+    assert result.detail == "RuntimeError"
+    assert result.labels()["reason"] == probe_module.REASON_INTERNAL_ERROR
+
+def test_internal_error_result_never_carries_the_exception_message() -> None:
+    """The helper only accepts the exception type, never free text."""
+
+    service = make_service()
+    check = make_check()
+
+    result = probe_module.internal_error_result(
+        service,
+        check,
+        error_type="RuntimeError",
+        duration_ms=1,
+    )
+
+    assert result.detail == "RuntimeError"
+    assert "http" not in result.detail
+    assert "token" not in result.detail
+    assert "http" not in str(result.labels())
+
+def test_internal_error_result_clamps_the_duration() -> None:
+    service = make_service()
+    check = make_check()
+
+    result = probe_module.internal_error_result(
+        service, check, error_type="RuntimeError", duration_ms=-5
+    )
+
+    assert result.duration_ms == 0
 
 
 def test_extract_version_reads_a_dotted_path() -> None:

@@ -172,6 +172,35 @@ def test_consecutive_failures_create_one_incident(db, tmp_path, monkeypatch) -> 
     assert rows[0].rule_id == detection.RULE_SMOKE_CHECK
     assert rows[0].severity is Severity.ERROR
 
+def test_internal_error_observations_create_one_incident_with_internal_error_evidence(
+    db, tmp_path, monkeypatch
+) -> None:
+    """A broken prober counts as a failed check, not a missing one."""
+
+    use_settings(monkeypatch, tmp_path)
+    service = make_service(db)
+    add_smoke_points(db, service, values=[1, 1], reason="internal_error")
+
+    response = run(db, end=BASE + timedelta(seconds=60))
+
+    item = result_for(response, detection.RULE_SMOKE_CHECK)
+    assert item.triggered is True
+    assert item.action == "created"
+
+    rows = incidents(db)
+    assert len(rows) == 1
+    incident = rows[0]
+    assert incident.rule_id == detection.RULE_SMOKE_CHECK
+    assert incident.severity is Severity.ERROR
+
+    evidence = evidence_for_check(db, incident.id, "api-health")
+    assert len(evidence) == 2
+    assert all(
+        "internal_error" in row.relevance_reason for row in evidence
+    )
+    # The rule set did not grow.
+    assert response.evaluated_rules == 5
+
 
 def test_a_pass_breaks_the_streak(db, tmp_path, monkeypatch) -> None:
     use_settings(monkeypatch, tmp_path)

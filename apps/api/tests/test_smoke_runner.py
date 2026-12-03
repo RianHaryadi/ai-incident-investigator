@@ -1157,12 +1157,26 @@ def test_probe_exception_keeps_sibling_metrics_and_safe_log(tmp_path, monkeypatc
             VersionStore(tmp_path / "versions.json"), "http://api:8000"
         )
 
-    assert [result.check_name for result in results] == ["second"]
+    # A probe that blew up still produces an observation, so the check is
+    # reported as failed instead of silently disappearing from the metric
+    # stream.
+    assert [result.check_name for result in results] == ["first", "second"]
+    assert results[0].passed is False
+    assert results[0].reason == "internal_error"
     metrics = recorder.bodies(METRICS_PATH)
     assert len(metrics) == 1
     names = {point["labels"].get("check") for point in metrics[0]["points"]}
     assert "second" in names
-    assert "first" not in names
+    assert "first" in names
+    failed_points = [
+        point
+        for point in metrics[0]["points"]
+        if point["metric_name"] == "smoke_check_failed"
+        and point["labels"].get("check") == "first"
+    ]
+    assert len(failed_points) == 1
+    assert failed_points[0]["value"] == 1
+    assert failed_points[0]["labels"]["reason"] == "internal_error"
     output = capsys.readouterr().out
     assert "first" in output
     assert "RuntimeError" in output
@@ -1258,7 +1272,7 @@ def test_handle_version_failure_keeps_the_original_failed_probe_result(
     assert "token=" not in output
 
 
-def test_all_check_exceptions_post_heartbeat_only(tmp_path, monkeypatch) -> None:
+def test_all_check_exceptions_report_internal_errors(tmp_path, monkeypatch) -> None:
     import scripts.run_smoke as runner
 
     monkeypatch.setattr(
@@ -1271,9 +1285,24 @@ def test_all_check_exceptions_post_heartbeat_only(tmp_path, monkeypatch) -> None
             VersionStore(tmp_path / "versions.json"), "http://api:8000"
         )
 
-    assert results == []
+    # Every check blew up, so every check reports an internal error. None of
+    # them disappears from the metric stream.
+    assert [result.check_name for result in results] == ["first", "second"]
+    assert all(result.reason == "internal_error" for result in results)
     points = recorder.bodies(METRICS_PATH)[0]["points"]
-    assert {point["metric_name"] for point in points} == {"smoke_runner_heartbeat"}
+    assert {point["metric_name"] for point in points} == {
+        "smoke_runner_heartbeat",
+        "smoke_check_failed",
+        "smoke_check_duration_ms",
+    }
+    failures = [
+        point
+        for point in points
+        if point["metric_name"] == "smoke_check_failed"
+    ]
+    assert len(failures) == 2
+    assert all(point["value"] == 1 for point in failures)
+    assert all(point["labels"]["reason"] == "internal_error" for point in failures)
 
 
 def test_exceptional_sibling_still_allows_deadman_after_batch(tmp_path, monkeypatch) -> None:
