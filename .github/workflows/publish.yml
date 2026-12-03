@@ -1,0 +1,77 @@
+name: Publish
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Least privilege: read the repository, write the container packages.
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The publish workflow never publishes an untested commit: it calls the
+  # trusted CI workflow (same tests, same images) and waits for it to pass.
+  ci-gates:
+    name: CI gates
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish images
+    needs:
+      - ci-gates
+    # A manual dispatch can select any ref. Only the main branch may publish
+    # the moving `:main` tag; a dispatch from a feature ref is skipped.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.2.2
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.11.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.5.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The immutable tag is the source of truth for a release; `main`
+      # is the moving tag.
+      - name: Build and push API image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.18.0
+        with:
+          context: .
+          file: infra/docker/api.Dockerfile
+          target: runtime
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/rianharyadi/ai-incident-investigator-api:${{ github.sha }}
+            ghcr.io/rianharyadi/ai-incident-investigator-api:main
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+
+      - name: Build and push web image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.18.0
+        with:
+          context: .
+          file: infra/docker/web.Dockerfile
+          target: prod
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/rianharyadi/ai-incident-investigator-web:${{ github.sha }}
+            ghcr.io/rianharyadi/ai-incident-investigator-web:main
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
