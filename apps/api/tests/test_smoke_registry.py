@@ -19,10 +19,19 @@ from app.smoke import (
 
 # The container image ships the registry at /app/config/services.yaml (see
 # the api.Dockerfile). The repository checkout is used when the test runs
-# outside the image.
-REGISTRY_PATH = Path("/app/config/services.yaml")
-if not REGISTRY_PATH.is_file():
-    REGISTRY_PATH = Path(__file__).resolve().parents[2] / "config" / "services.yaml"
+# outside the image: config/services.yaml lives at the repository root, which
+# is parents[3] of this file (apps/api/tests/test_smoke_registry.py).
+# parents[2] is `apps/`, which has no config/ directory - that was the bug.
+IMAGE_REGISTRY_PATH = Path("/app/config/services.yaml")
+
+_PARENTS = Path(__file__).resolve().parents
+CHECKOUT_REGISTRY_PATH = (
+    _PARENTS[3] / "config" / "services.yaml" if len(_PARENTS) > 3 else None
+)
+
+REGISTRY_PATH = (
+    IMAGE_REGISTRY_PATH if IMAGE_REGISTRY_PATH.is_file() else CHECKOUT_REGISTRY_PATH
+)
 
 MINIMAL = """
 services:
@@ -38,6 +47,25 @@ services:
         expect_json:
           status: ok
 """
+
+
+def test_shipped_registry_path_exists_and_is_the_repository_config() -> None:
+    """The shipped registry must resolve to a file that exists.
+
+    Outside the container image the registry is the repository-root
+    ``config/services.yaml``; ``parents[2]`` (``apps/``) has no config
+    directory, which made the shipped-registry tests fail in CI.
+    """
+
+    assert REGISTRY_PATH is not None
+    assert REGISTRY_PATH.is_file()
+    assert REGISTRY_PATH.name == "services.yaml"
+
+    if REGISTRY_PATH is not IMAGE_REGISTRY_PATH:
+        assert CHECKOUT_REGISTRY_PATH is not None
+        # The repository root holds the Makefile; apps/ does not.
+        assert (CHECKOUT_REGISTRY_PATH.parent.parent / "Makefile").is_file()
+        assert CHECKOUT_REGISTRY_PATH.parent.name == "config"
 
 
 def test_shipped_registry_loads() -> None:

@@ -57,6 +57,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "apps/api[dev]"
 
+      # The Compose file references ../.env as a service env_file, and Compose
+      # refuses to render the file when that path is missing. A GitHub
+      # checkout has no .env, so create it from the tracked example file:
+      # synthetic development values only, no credentials.
+      - name: Create the example environment file
+        run: cp .env.example .env
+
       - name: Apply migrations
         working-directory: apps/api
         run: alembic upgrade head

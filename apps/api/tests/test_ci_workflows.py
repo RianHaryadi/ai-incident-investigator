@@ -168,6 +168,41 @@ def test_backend_import_path_covers_the_repository_root() -> None:
         assert not entry.startswith("/Users/")
 
 
+def test_backend_job_creates_the_example_env_file_before_the_tests() -> None:
+    """A GitHub checkout has no ``.env``, but Compose validates the one the
+    service references.
+
+    ``infra/docker-compose.yml`` declares ``env_file: ../.env``; Compose
+    refuses to render the file when that path is missing, so the Compose
+    contract test fails. The job copies the tracked example file - synthetic
+    values only, no secrets.
+    """
+
+    backend = CI["jobs"]["backend"]
+    steps = _steps(backend)
+
+    env_index = next(
+        (
+            index
+            for index, step in enumerate(steps)
+            if "cp .env.example .env" in step.get("run", "")
+        ),
+        None,
+    )
+    pytest_index = next(
+        index for index, step in enumerate(steps) if "pytest" in step.get("run", "")
+    )
+
+    assert env_index is not None, "the backend job must create .env"
+    assert env_index < pytest_index, ".env must exist before the tests run"
+
+    # Exactly the tracked example file, copied to the repository root.
+    assert steps[env_index]["run"].strip() == "cp .env.example .env"
+
+    # No secret is involved: the step reads the committed example file only.
+    assert "secrets." not in steps[env_index]["run"]
+
+
 def test_ci_backend_job_does_not_require_docker_compose() -> None:
     commands = _run_commands(CI["jobs"]["backend"])
 
