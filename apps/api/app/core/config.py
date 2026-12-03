@@ -281,6 +281,7 @@ class Settings(BaseSettings):
     smoke_retry_delay_seconds: float = Field(default=1.0, ge=0, le=30)
     # A heartbeat older than this is treated as "the runner stopped".
     smoke_heartbeat_stale_seconds: int = Field(default=900, gt=0)
+    smoke_heartbeat_deadman_interval_seconds: int = Field(default=30, ge=1)
 
     @model_validator(mode="after")
     def _enforce_production_safety(self) -> "Settings":

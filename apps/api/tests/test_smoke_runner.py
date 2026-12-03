@@ -39,6 +39,7 @@ from scripts.run_smoke import (  # noqa: E402
     post_deployment,
     post_metrics,
     _result_line,
+    CycleThrottle,
     run_cycle,
     run_forever,
     run_read_only_cycle,
@@ -790,6 +791,36 @@ def test_runner_settings_read_the_environment(monkeypatch) -> None:
     assert settings.smoke_critical_interval_seconds == 17
 
 
+def test_runner_liveness_interval_defaults_to_30_and_reads_environment(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("SMOKE_HEARTBEAT_DEADMAN_INTERVAL_SECONDS", raising=False)
+    settings = load_smoke_settings()
+    assert settings.smoke_heartbeat_deadman_interval_seconds == 30
+
+    monkeypatch.setenv("SMOKE_HEARTBEAT_DEADMAN_INTERVAL_SECONDS", "45")
+    assert load_smoke_settings().smoke_heartbeat_deadman_interval_seconds == 45
+
+
+def test_liveness_throttle_emits_at_0_and_30_not_5_or_29(tmp_path) -> None:
+    recorder = Recorder(respond=lambda request: httpx.Response(200, json={}))
+    throttle = CycleThrottle()
+    settings = settings_for(smoke_heartbeat_deadman_interval_seconds=30)
+    clock = {"now": 0.0}
+    with recorder.client() as client:
+        for value in (0.0, 5.0, 29.0, 30.0):
+            clock["now"] = value
+            run_cycle(
+                client, make_registry(), settings, VersionStore(tmp_path / "versions.json"),
+                "http://api:8000", due={("demo-svc", "prod"): 10_000.0},
+                now=lambda: clock["now"], deadman_url="http://deadman.local/ping",
+                throttle=throttle,
+            )
+    batches = recorder.bodies(METRICS_PATH)
+    assert len(batches) == 2
+    assert len([r for r in recorder.requests if r.url.path == "/ping"]) == 2
+
+
 def test_run_cycle_posts_a_heartbeat_even_when_no_service_is_due(
     tmp_path,
 ) -> None:
@@ -947,6 +978,32 @@ def test_cycle_pings_once_after_successful_metrics_post(tmp_path) -> None:
     assert deadman[0].method == "GET"
 
 
+def test_metric_failure_retries_heartbeat_and_skips_deadman(tmp_path) -> None:
+    state = {"fail": True}
+    recorder = Recorder(
+        respond=lambda request: httpx.Response(
+            503 if state["fail"] and request.url.path == METRICS_PATH else 204
+        )
+    )
+    throttle = CycleThrottle()
+    settings = settings_for(smoke_heartbeat_deadman_interval_seconds=30)
+    with recorder.client() as client:
+        run_cycle(
+            client, make_registry(), settings, VersionStore(tmp_path / "versions.json"),
+            "http://api:8000", due={("demo-svc", "prod"): 10_000.0},
+            now=lambda: 0.0, deadman_url="http://deadman.local/ping", throttle=throttle,
+        )
+        assert not [r for r in recorder.requests if r.url.path == "/ping"]
+        state["fail"] = False
+        run_cycle(
+            client, make_registry(), settings, VersionStore(tmp_path / "versions.json"),
+            "http://api:8000", due={("demo-svc", "prod"): 10_000.0},
+            now=lambda: 5.0, deadman_url="http://deadman.local/ping", throttle=throttle,
+        )
+    assert len(recorder.bodies(METRICS_PATH)) == 2
+    assert len([r for r in recorder.requests if r.url.path == "/ping"]) == 1
+
+
 def test_cycle_does_not_ping_when_metrics_post_returns_false(tmp_path) -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == METRICS_PATH:
@@ -964,6 +1021,23 @@ def test_cycle_does_not_ping_when_metrics_post_returns_false(tmp_path) -> None:
             deadman_url="http://deadman.local/deadman",
         )
     assert not [r for r in recorder.requests if r.url.path == "/deadman"]
+
+
+def test_deadman_failure_is_rate_limited_independently(tmp_path) -> None:
+    recorder = Recorder(respond=lambda request: httpx.Response(
+        503 if request.url.path == "/ping" else 200
+    ))
+    throttle = CycleThrottle()
+    settings = settings_for(smoke_heartbeat_deadman_interval_seconds=30)
+    with recorder.client() as client:
+        for value in (0.0, 5.0, 29.0, 30.0):
+            run_cycle(
+                client, make_registry(), settings, VersionStore(tmp_path / "versions.json"),
+                "http://api:8000", due={("demo-svc", "prod"): 10_000.0},
+                now=lambda value=value: value,
+                deadman_url="http://deadman.local/ping", throttle=throttle,
+            )
+    assert len([r for r in recorder.requests if r.url.path == "/ping"]) == 2
 
 
 def test_cycle_does_not_ping_when_probe_cycle_raises(tmp_path, monkeypatch) -> None:
@@ -985,6 +1059,23 @@ def test_cycle_does_not_ping_when_probe_cycle_raises(tmp_path, monkeypatch) -> N
                 deadman_url="http://deadman.local/deadman",
             )
     assert not [r for r in recorder.requests if r.url.path == "/deadman"]
+
+
+def test_check_metrics_can_authorize_due_deadman_without_heartbeat(tmp_path) -> None:
+    recorder = Recorder(respond=lambda request: httpx.Response(
+        204 if request.url.path == "/deadman" else 200
+    ))
+    throttle = CycleThrottle(heartbeat_next_at=30.0, deadman_next_at=0.0)
+    with recorder.client() as client:
+        run_cycle(
+            client, make_registry(), settings_for(smoke_heartbeat_deadman_interval_seconds=30),
+            VersionStore(tmp_path / "versions.json"), "http://api:8000",
+            due={}, now=lambda: 0.0, deadman_url="http://deadman.local/deadman",
+            throttle=throttle,
+        )
+    assert not [p for p in recorder.bodies(METRICS_PATH)[0]["points"]
+                if p["metric_name"] == "smoke_runner_heartbeat"]
+    assert len([r for r in recorder.requests if r.url.path == "/deadman"]) == 1
 
 
 def test_runner_settings_reads_deadman_env(monkeypatch) -> None:

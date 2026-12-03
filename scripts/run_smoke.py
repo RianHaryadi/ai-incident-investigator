@@ -22,6 +22,7 @@ import argparse
 import os
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -93,6 +94,9 @@ class SmokeRunnerSettings(BaseSettings):
     ingest_api_key: str | None = Settings.model_fields["ingest_api_key"].default
     # Optional external dead-man endpoint. Empty/unset disables pinging.
     smoke_deadman_url: str | None = None
+    smoke_heartbeat_deadman_interval_seconds: int = (
+        Settings.model_fields["smoke_heartbeat_deadman_interval_seconds"].default
+    )
 
 
 # Either settings object works: both expose the same attribute names.
@@ -119,6 +123,12 @@ def ingest_headers(ingest_key: str | None) -> dict[str, str]:
 
 
 DEADMAN_TIMEOUT_SECONDS = 3.0
+
+
+@dataclass
+class CycleThrottle:
+    heartbeat_next_at: float = 0.0
+    deadman_next_at: float = 0.0
 
 
 def ping_deadman(client: httpx.Client, url: str | None) -> bool:
@@ -307,6 +317,7 @@ def run_cycle(
     due: dict[tuple[str, str], float] | None = None,
     now: Callable[[], float] = time.monotonic,
     deadman_url: str | None = None,
+    throttle: CycleThrottle | None = None,
 ) -> list[ProbeResult]:
     """Probe every service that is due and report one metric batch.
 
@@ -320,15 +331,20 @@ def run_cycle(
     """
 
     schedule = due if due is not None else {}
+    cycle_throttle = throttle if throttle is not None else CycleThrottle()
+    current = now()
+    interval = float(settings.smoke_heartbeat_deadman_interval_seconds)
+    heartbeat_due = current >= cycle_throttle.heartbeat_next_at
     results: list[ProbeResult] = []
 
-    # Heartbeat first, independent of what is due.
-    points: list[dict[str, Any]] = [
-        heartbeat_point(
-            service_name=service.name, environment=service.environment
+    points: list[dict[str, Any]] = []
+    if heartbeat_due:
+        points.extend(
+            heartbeat_point(
+                service_name=service.name, environment=service.environment
+            )
+            for service in registry.services
         )
-        for service in registry.services
-    ]
 
     for service in registry.services:
         key = (service.name, service.environment)
@@ -354,9 +370,19 @@ def run_cycle(
             results.append(result)
 
     points.extend(metric_points(results))
-    metrics_ok = post_metrics(client, base_url, points, ingest_key=ingest_key)
+    if points:
+        metrics_ok = post_metrics(client, base_url, points, ingest_key=ingest_key)
+    else:
+        metrics_ok = False
     if metrics_ok:
-        ping_deadman(client, deadman_url)
+        if heartbeat_due:
+            cycle_throttle.heartbeat_next_at = current + interval
+        if (
+            (deadman_url or "").strip()
+            and current >= cycle_throttle.deadman_next_at
+        ):
+            ping_deadman(client, deadman_url)
+            cycle_throttle.deadman_next_at = current + interval
     return results
 
 
@@ -375,6 +401,7 @@ def run_forever(
     """The runner loop. It never exits because of a failure."""
 
     due: dict[tuple[str, str], float] = {}
+    throttle = CycleThrottle()
     count = 0
     while iterations is None or count < iterations:
         count += 1
@@ -388,6 +415,7 @@ def run_forever(
                 ingest_key=ingest_key,
                 due=due,
                 deadman_url=getattr(settings, "smoke_deadman_url", None),
+                throttle=throttle,
             )
         except Exception as exc:  # noqa: BLE001 - the loop must survive
             print(f"smoke: cycle failed ({type(exc).__name__})", flush=True)
@@ -452,6 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.api_url,
                 ingest_key=settings.ingest_api_key,
                 deadman_url=getattr(settings, "smoke_deadman_url", None),
+                throttle=CycleThrottle(),
             )
             return 0
         run_forever(
