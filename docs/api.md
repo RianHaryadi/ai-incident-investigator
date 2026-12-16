@@ -77,7 +77,7 @@ endpoint **ingest** saja:
 | `POST /api/v1/telemetry/logs` | ya |
 | `POST /api/v1/telemetry/metrics` | ya |
 | `POST /api/v1/deployments` | ya |
-| `GET ...` (semua endpoint baca) | tidak — tetap mengikuti default repo (tanpa auth) |
+| `GET ...` (semua endpoint baca) | memakai session dashboard; terbuka hanya di local tanpa konfigurasi login |
 
 - **Default OFF di `APP_ENV=local`:** nilai kosong = perilaku lama. Di environment lain, key kosong ditolak (`503 INGEST_NOT_CONFIGURED`).
 - Header: `X-Ingest-Key: <nilai yang sama>`. Perbandingan memakai
@@ -99,6 +99,13 @@ dan mengirimkannya secara otomatis, sehingga tooling internal tetap jalan bila
 key dinyalakan.
 
 ## Autentikasi operator (mutasi)
+
+Dashboard memakai form `/login` dan cookie `HttpOnly`, `SameSite=Strict`.
+Nginx memverifikasi session sebelum menambahkan `X-Operator-Key`; browser tidak
+menyimpan operator key. Request mutasi dengan cookie juga memerlukan Origin yang
+sama dengan `DASHBOARD_PUBLIC_URL`. Logout menghapus session dari database;
+session kedaluwarsa setelah delapan jam atau saat kredensial admin diganti.
+Ingest dan scheduler internal tetap memakai key masing-masing.
 
 Empat endpoint yang mengubah state memerlukan `X-Operator-Key` yang nilainya
 sama dengan `OPERATOR_API_KEY` (terpisah dari `INGEST_API_KEY`):

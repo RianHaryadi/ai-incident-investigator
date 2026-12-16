@@ -21,10 +21,13 @@ export function Layout({ children }: { children: ReactNode }) {
               Incident console
             </p>
           </Link>
-          <nav aria-label="Main navigation">
+          <nav aria-label="Main navigation" className="flex items-center gap-3">
             <NavLink to="/incidents" className={navLinkClass}>
               Incidents
             </NavLink>
+            <form action="/auth/logout" method="post">
+              <button type="submit" className="min-h-11 rounded-md px-3 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-sky-400">Sign out</button>
+            </form>
           </nav>
         </div>
       </header>

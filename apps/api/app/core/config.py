@@ -163,6 +163,10 @@ class Settings(BaseSettings):
 
     app_name: str = "ai-incident-investigator-api"
     app_env: str = "local"
+    dashboard_basic_auth_user: str | None = None
+    dashboard_basic_auth_password: str | None = None
+    dashboard_public_url: str | None = None
+    dashboard_cookie_secure: bool | None = None
     log_level: str = "INFO"
     api_v1_prefix: str = "/api/v1"
 

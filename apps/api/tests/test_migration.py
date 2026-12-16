@@ -11,6 +11,7 @@ from app.core.database import dispose_engine, get_engine
 from tests.conftest import alembic_config, reset_schema
 
 DOMAIN_TABLES = {
+    "dashboard_sessions",
     "services",
     "telemetry_events",
     "metric_points",
@@ -35,7 +36,7 @@ def test_migration_created_full_schema_from_empty_database(migrated_database: No
 
     with engine.connect() as connection:
         revision = connection.scalar(text("SELECT version_num FROM alembic_version"))
-    assert revision == "0005_incident_ticket_ref"
+    assert revision == "0006_dashboard_sessions"
 
 
 def test_migration_indexes_and_constraints_exist(migrated_database: None) -> None:

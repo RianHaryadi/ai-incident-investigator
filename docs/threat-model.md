@@ -81,10 +81,13 @@ seluruh validasi.
 
 - **Vektor:** siapa pun yang bisa menjangkau port API dapat membaca incident,
   menjalankan detection, dan membuat investigation (biaya provider nyata).
-- **Mitigasi:** default MVP hanya bind ke localhost/dev Compose; PostgreSQL
-  tidak dipublikasikan; tidak ada endpoint admin terpisah.
-- **Residual risk:** **tidak ada auth/rate limit**. Jangan ekspos ke internet.
-  Tambahkan reverse proxy + auth + rate limit sebelum deployment nyata.
+- **Mitigasi:** API dan PostgreSQL deployment tidak mempunyai port publik.
+  Dashboard memakai form login dan session acak, tersimpan sebagai hash di
+  PostgreSQL; cookie `HttpOnly`, `SameSite=Strict`, dan `Secure` pada HTTPS.
+  Logout, expiry, dan penggantian kredensial mencabut akses. Nginx membatasi
+  percobaan login; endpoint baca memerlukan session di luar local mode.
+- **Residual risk:** deployment publik memerlukan HTTPS dan Origin yang benar
+  pada `DASHBOARD_PUBLIC_URL`; mode local tanpa konfigurasi login tetap terbuka.
 
 ### T5. Penyalahgunaan endpoint scenario/detection/ingest
 
@@ -97,8 +100,8 @@ seluruh validasi.
   header `X-Ingest-Key` saat `INGEST_API_KEY` diset (default mati, perbandingan
   constant-time, key tidak pernah di-log/di-echo) — menutup pembuatan telemetry
   palsu oleh klien liar tanpa mengubah perilaku lama.
-- **Residual risk:** belum ada rate limit/quotas per klien; endpoint baca
-  (`GET ...`) tetap tanpa auth. Scenario runner hanya script lokal, bukan
+- **Residual risk:** belum ada quotas ingest per klien; endpoint baca
+  (`GET ...`) dilindungi session dashboard di deployment. Scenario runner hanya script lokal, bukan
   endpoint HTTP khusus.
 
 ### Autentikasi mutasi & ingest fail-closed
@@ -109,8 +112,8 @@ seluruh validasi.
   diambil dari `OPERATOR_ACTOR`, bukan dari body (`actor` deprecated/ignored).
 - `APP_ENV != local` menolak request saat `OPERATOR_API_KEY` atau
   `INGEST_API_KEY` kosong (`503`); `local` mempertahankan perilaku lama.
-- **Residual risk:** WEB UI belum mengirim `X-Operator-Key`; jangan ekspos
-  `API_PORT` sebelum UI/client diperbarui atau reverse proxy menambah auth.
+- Nginx menambahkan `X-Operator-Key` setelah memverifikasi session dashboard.
+  Operator key tetap di server. Port API harus tetap privat.
 
 ### T6. SQL injection
 

@@ -31,6 +31,7 @@ from app.main import create_app
 API_ROOT = Path(__file__).resolve().parents[1]
 
 TABLES = (
+    "dashboard_sessions",
     "hypothesis_evidence",
     "investigation_hypotheses",
     "investigations",
@@ -121,6 +122,8 @@ def _auth_off_for_suite(monkeypatch) -> Iterator[None]:
     monkeypatch.setattr(settings, "ingest_api_key", None)
     monkeypatch.setattr(settings, "operator_api_key", None)
     monkeypatch.setattr(settings, "app_env", "local")
+    monkeypatch.setattr(settings, "dashboard_basic_auth_user", None)
+    monkeypatch.setattr(settings, "dashboard_basic_auth_password", None)
     yield
 
 

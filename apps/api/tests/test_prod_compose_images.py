@@ -64,6 +64,7 @@ PLACEHOLDERS = {
     "ALERT_TELEGRAM_CHAT_ID": "placeholder-chat-id",
     "DASHBOARD_BASIC_AUTH_USER": "placeholder-user",
     "DASHBOARD_BASIC_AUTH_PASSWORD": "placeholder-password",
+    "DASHBOARD_PUBLIC_URL": "https://investigator.example.com",
 }
 
 REQUIRED_PATTERN = re.compile(r"\$\{([A-Z0-9_]+):\?[^}]*\}")

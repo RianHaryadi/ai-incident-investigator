@@ -121,6 +121,7 @@ async function request<T>(
     const payload: unknown = await response.json().catch(() => null);
 
     if (!response.ok) {
+      if (response.status === 401) window.location.assign("/login");
       const envelope = (payload as ErrorEnvelope | null)?.error;
       throw new ApiError(
         envelope?.message ?? `Request failed with status ${response.status}`,

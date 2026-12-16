@@ -1,5 +1,19 @@
 # AI Incident Investigator — MVP v0.1
 
+Dashboard deployment punya form `/login`, satu akun admin, dan session delapan
+jam dalam cookie `HttpOnly`. Logout mencabut session di PostgreSQL. Konfigurasi:
+`DASHBOARD_BASIC_AUTH_USER`, `DASHBOARD_BASIC_AUTH_PASSWORD` (minimal 12 karakter),
+dan `DASHBOARD_PUBLIC_URL` (origin HTTPS persis). Nama variabel lama dipertahankan;
+mekanisme Basic Auth diganti session. Nginx membatasi percobaan login. HTTP hanya
+diizinkan pada localhost untuk akses lewat SSH tunnel sebelum domain tersedia.
+
+`infra/docker-compose.demo.yml` menjalankan demo pribadi dengan volume PostgreSQL
+sendiri, port web loopback `18080`, laporan mock, tanpa integrasi kantor. Isi
+`API_IMAGE` dan `WEB_IMAGE` dengan tag commit yang sama; simpan environment beserta
+kredensial di file mode `600` di luar repository. Jalankan Compose memakai
+`--env-file`. Setelah memasang domain, set `DASHBOARD_PUBLIC_URL=https://<domain>`
+dan recreate service API. Port database dan API tetap privat.
+
 Backend FastAPI + PostgreSQL dan dashboard React untuk mendeteksi incident dari
 telemetry, mengumpulkan evidence, lalu menghasilkan hipotesis root cause dengan
 LLM yang output-nya divalidasi. Fokus MVP: satu skenario demo

@@ -4,7 +4,7 @@
 # API is deliberately NOT published on a host port - it is reachable only
 # from the compose network and from the shared external network, so the
 # operator endpoints (X-Operator-Key) are not directly exposed to the
-# internet. The dashboard itself is behind HTTP Basic Auth.
+# internet. The dashboard requires a signed-in admin session.
 #
 # Every credential below is mandatory and has no default: compose refuses to
 # start with `${VAR:?message}` when the variable is unset. There is no demo
@@ -20,7 +20,7 @@
 #   LLM_PROVIDER, LLM_MODEL, LLM_API_KEY,
 #   INGEST_API_KEY, OPERATOR_API_KEY,
 #   ALERT_TELEGRAM_BOT_TOKEN, ALERT_TELEGRAM_CHAT_ID,
-#   DASHBOARD_BASIC_AUTH_USER, DASHBOARD_BASIC_AUTH_PASSWORD
+#   DASHBOARD_BASIC_AUTH_USER, DASHBOARD_BASIC_AUTH_PASSWORD, DASHBOARD_PUBLIC_URL
 # Optional:
 #   ALERT_WEBHOOK_URL
 #   SCHEDULER_INTERVAL_SECONDS, SCHEDULER_WINDOW_SECONDS
@@ -97,6 +97,9 @@ services:
       APP_ENV: production
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       LLM_PROVIDER: ${LLM_PROVIDER:?LLM_PROVIDER is required}
+      DASHBOARD_BASIC_AUTH_USER: ${DASHBOARD_BASIC_AUTH_USER:?DASHBOARD_BASIC_AUTH_USER is required}
+      DASHBOARD_BASIC_AUTH_PASSWORD: ${DASHBOARD_BASIC_AUTH_PASSWORD:?DASHBOARD_BASIC_AUTH_PASSWORD is required}
+      DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:?DASHBOARD_PUBLIC_URL is required}
       LLM_MODEL: ${LLM_MODEL:?LLM_MODEL is required}
       LLM_API_KEY: ${LLM_API_KEY:?LLM_API_KEY is required}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
@@ -189,10 +192,6 @@ services:
     image: ${WEB_IMAGE:?WEB_IMAGE is required}
     pull_policy: always
     environment:
-      # Startup fails when either value is empty; the password is never
-      # printed and never written to disk in clear text.
-      DASHBOARD_BASIC_AUTH_USER: ${DASHBOARD_BASIC_AUTH_USER:?DASHBOARD_BASIC_AUTH_USER is required}
-      DASHBOARD_BASIC_AUTH_PASSWORD: ${DASHBOARD_BASIC_AUTH_PASSWORD:?DASHBOARD_BASIC_AUTH_PASSWORD is required}
       # The API requires X-Operator-Key on every mutating endpoint. The
       # browser must never hold this credential, so the trusted nginx
       # container injects it into the proxied /api/ requests. Same value as
@@ -205,7 +204,7 @@ services:
     # the process itself stays unprivileged.
     cap_add:
       - NET_BIND_SERVICE
-    # /healthz is served without basic auth (see infra/docker/nginx.conf) so
+    # /healthz is served without login (see infra/docker/nginx.conf) so
     # the container healthcheck can reach it.
     healthcheck:
       test:
