@@ -1,0 +1,1 @@
+Finish current implementation and focused gates. You created untracked `apps/api/uv.lock` outside ownership; remove that newly-created file before artifact, and verify no other out-of-scope changes. Do not edit source outside SMOKE-3B ownership. Validate compose with safe placeholders, write result artifact, end turn.

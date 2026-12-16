@@ -1,42 +1,34 @@
 # Loop State
-Goal: MVP v0.1 "AI Incident Investigator" — demo service menghasilkan telemetry db_pool_exhaustion, detection deterministik membuat incident, evidence dikorelasi, LLM (mock) menghasilkan hipotesis tervalidasi, dashboard React menampilkan laporan. Semua jalan via Docker Compose.
-Spec: docs/mvp-blueprint.md (cut-down: 1 skenario, 2 halaman, Playwright & skenario lain ditunda)
+Goal: Benerin repo `ai-incident-investigator` sampai stabil (semua perubahan uncommitted terintegrasi, test lulus, kontrak/migrasi konsisten), pastikan A7/A8 tetap terpenuhi, lalu tambah peningkatan aman bernilai tinggi untuk alur "app kirim log/telemetry → incident/investigasi → laporan langsung ke user" (tanpa aksi production/credential).
 Max iterations per task: 3
+Mode: subagent
 Status: done
 
-## Konvensi
-- Backend & test di container: `docker compose run --rm api pytest`
-- Python 3.12. Timestamp UTC. Endpoint `/api/v1` kecuali `/health/*`.
-- Metrik dibekukan di `docs/metric-taxonomy.md` (`http_requests_total` = 1 point 1 increment, window SUM).
-- Subagent: worker `opencode/deepseek-v4.1-flash-free`, reviewer `opencode/glm-5.3-flash-free`.
-- Port 8000 host dipakai container lain → pakai `API_PORT` override, jangan matikan container orang lain.
-- Jangan ada aksi production di loop ini.
+## Hermes check
+- `hermes-brain_hermes_skills_search`/`_get` dicoba via MCP: skill relevan umum `systematic-debugging`, `security-audit` (tidak ada skill khusus FastAPI/incident-investigator repo ini). Worker/reviewer boleh pakai prosedur debugging/security umum; jangan mengandalkan skill Hermes spesifik proyek.
+
+## Konteks
+- Working tree punya perubahan besar uncommitted (lifecycle/ack+resolve+auto-resolve, alerting, scheduler, new rules latency/deploy_regression, OpenAPI/clients, web updates, migration 0004). `.loop/state.md` lama menandai T1-T8 done untuk state sebelumnya — baseline harus diverifikasi ulang terhadap state sekarang.
+- Batasan keras: jangan aksi production (deploy/migrasi prod/hapus data prod/ganti kredensial). Jangan tulis secret ke file. Backend test di container (`docker compose -f infra/docker-compose.yml build api && run --rm api pytest -q`), image tidak mount source.
 
 ## Tasks
-- [x] T1 — Skeleton repo + contracts + compose(db,api) + health
-- [x] T2 — DB models + alembic + ingest API (43 test)
-- [x] T3 — Detection + evidence correlation (2 rule, partial unique index active fingerprint)
-- [x] T3-fix — evidence cap via `RETURNING` (bukan rowcount), limit 30/30/5 ditegakkan, incidents_updated akurat
-- [x] T4 — Scenario db_pool_exhaustion + ground truth terpisah (77 test)
-- [x] T5 — Investigation engine + provider interface + mock + validasi
-      acceptance: output Pydantic valid; evidence ID karangan -> gagal & tidak ada report sukses; max 3 hipotesis; insufficient_evidence; timeout/malformed JSON ditangani; rerun record baru; test tanpa API key; POST/GET investigations + GET /investigations/{id}; prompt budget & ground truth isolation diuji.
-- [x] T6 — React dashboard (2 halaman)
-      acceptance: `/incidents` (list+filter+pagination+loading/empty/error) dan `/incidents/:id` (evidence + Investigate + report inline); tipe dari OpenAPI; polling hanya saat queued/running; `npm run build` + `npm test` lulus; no secret di bundle.
-- [x] T7 — Eval harness + docs
-      acceptance: >=15 kasus held-out dengan varian pengganggu; top-1 accuracy, MRR, evidence validity, unsupported-claim rate; hasil machine-readable; jelas provider mana (mock = regression baseline, bukan klaim kualitas AI); README + threat model sesuai.
-- [x] T8 — Final verification E2E
-      owner: worker sesi 3
-      acceptance: compose up --build -> migrate -> skenario -> incident -> investigate (mock) -> report valid -> web kebuka; rerun tidak duplicate; tanpa API key berbayar; no credential ter-commit; README akurat.
+- [x] L1 — Stabilkan backend + migrasi + test
+  acceptance: `docker compose -f infra/docker-compose.yml build api` sukses; `docker compose -f infra/docker-compose.yml run --rm api pytest -q` exit 0 (seluruh backend test termasuk lifecycle/new_rules/alerting/yang berubah); `docker compose -f infra/docker-compose.yml run --rm api pytest eval/tests -q` exit 0; migration chain valid (0001-0004 apply pada DB test/fresh path yang dipakai fixture). Perbaikan minimal, jangan ubah perilaku yang disengaja tanpa alasan. | pane: subagent worker/reviewer
+- [x] L2 — Kontrak OpenAPI/clients + web konsisten
+  acceptance: `packages/contracts/openapi/openapi.json` sinkron dengan API saat ini (export/regenerate bila perlu, sesuai tooling repo); TS/Py client packages & `apps/web/src/types/api.ts`/pemakaian API konsisten; `cd apps/web && npm test -- --run` exit 0 dan `npm run build` exit 0; `grep -rE "LLM_API_KEY|sk-[A-Za-z0-9]{20,}" apps/web/dist` nihil (abaikan false positive React runtime bila ada, tapi laporkan). | pane: subagent worker/reviewer
+- [x] L3 — Verifikasi A7 (eval harness) & A8 (alur inti E2E) pada state baru
+  acceptance: eval harness machine-readable tetap jalan (`python -m eval.run_eval` pada DB termigrasi bila memungkinkan, atau bukti ekuivalen yang disepakati reviewer) dengan >=15 held-out cases, output `eval/results/latest.json(.jsonl)` berisi top-1 accuracy, MRR, evidence validity, unsupported-claim rate, dan disclaimer mock=regression baseline tetap jelas. Alur inti E2E via Compose/mock bisa dibuktikan: scenario/telemetry -> detection -> incident -> investigation (mock, tanpa LLM_API_KEY) -> report valid; rerun detection/investigation tidak membuat duplikasi yang melanggar kontrak. Catat kendala lingkungan (port/DB) secara jujur. | pane: subagent worker/reviewer
+- [x] L4 — Peningkatan aman: "lapor ke gw" + analytics log dasar
+  acceptance: tambah fitur aman & backward-compatible: (1) opsional `INGEST_API_KEY` (header, mis. `X-Ingest-Key`) untuk endpoint ingest/telemetry bila dikonfigurasi; default off (tanpa key = perilaku lama) + test; (2) endpoint query log/telemetry read-only sederhana untuk analytics dasar (filter service/environment/time range/limit, paginasi aman), terlindungi perilaku default repo; (3) alerting Telegram/webhook tetap best-effort, docs/.env.example diperbarui; (4) README/docs singkat menjelaskan cara app kirim log + cara laporan ke Telegram/webhook + catatan auth. Semua test relevan lulus; tidak ada secret hardcode. | pane: orchestrator fallback (subagent quota)
 
 ## Log
-- plan: scope dipotong (1 skenario, 2 halaman, Playwright ditunda) atas persetujuan user.
-- T1 iter1: PASS (compose config, build api, 4 pytest, web build+test).
-- T2 iter1: PASS (43 pytest, migration kosong, partial accept, CHECK exactly-one via psql, readiness 200/503).
-- T3 iter1: PASS (63 pytest, partial unique index di DDL, boundary 10%/0.90, idempotent, evidence isolation, threshold dari env).
-- T4 iter1: worker menemukan bug T3 (rowcount=-1) -> T3-fix RETURNING; reviewer PASS gabungan (77 pytest, determinisme hash identik, cap 30/30/2 di DB, cleanup tanpa orphan, production guard, HTTP-only generation).
-- T5 iter1 (sesi 2): verifier PASS — 90 pytest, migration 0003 fresh DB, endpoint live 202/report, fabricated evidence -> failed, malformed/timeout/insufficient handled, rerun record baru, no API key, ground truth isolation.
-- T6 iter1: reviewer FAIL (4/10 web test gagal: DOM leak tanpa cleanup + query ambigu teks ganda) -> T6-fix worker tambah afterEach(cleanup) di setup.ts + within() scoping -> T6 iter2 reviewer PASS (10/10 test, build 0, grep secret kosong). Catatan: grep literal `sk-` kena substring "mask-type" React runtime (bukan secret).
-- T7 iter1 (sesi 3): reviewer PASS — 11 test eval lulus, run_eval 18/18 kasus held-out (>=15) dengan distractor, metrik top1=0.333 MRR=0.361 evidence_validity=1.0 unsupported=0.222, hasil reproducible di eval/results/ (JSON+JSONL), anti-leakage (mock dipaksa, label di luar prompt), README+evaluation.md sebut mock = regression baseline, threat-model ada, secret scan nihil. Catatan: repo belum ada commit sama sekali (semua untracked).
-- T8 iter1: worker E2E full (migrate 0001-0003 -> scenario -> 2 incident -> investigate mock 202/completed -> report Pydantic valid -> dashboard headless tampil), perbaiki README perintah host-only -> container. Reviewer PASS (verifikasi independen dari stack fresh, port 8010; idempotency created=0/unchanged; rerun eval metrik identik; 90+11+10 test lulus; secret nihil). Catatan non-blocking: pytest drop DB dev (sudah diberi warning di README); repo belum ada commit.
+- plan: orchestrator takeover (subagent mode, HERDR_ENV unset). Cek Hermes MCP done. Ditemukan perubahan uncommitted besar; fokus stabilisasi lalu improvement aman.
+- L1 iter1: worker (ses_e50d6b78cffe) stabilisasi — tidak perlu ubah kode app, build+pytest hijau pada state uncommitted. reviewer (ses_e50d416a2) PASS: build exit 0 (md5 image vs worktree cocok), pytest -q 102 passed, eval/tests 11 passed, migration chain 0001-0004 valid (test_migration fixture + down_revision linear), no secrets.
+- L2 iter1: worker (ses_e50d228ffffe) regen OpenAPI via bind-mount export, regen web types, update docs/api.md lifecycle. reviewer (ses_e50ccfb9d) PASS: export idempotent vs current API (13 paths incl acknowledge/resolve/auto_resolved), web types identical to regen, web 10 tests + build exit 0, secret grep exit 1 (nihil).
+- L3 iter1: worker (ses_e50ca11bc) verifikasi A7/A8: `make eval` exit 0, 18/18 cases, top1=0.333 MRR=0.361 evidence_validity=1.0 unsupported=0.222, disclaimer mock baseline; E2E mock 8010 scenario->detect->investigate->report valid, rerun detection idempoten, investigation rerun riwayat baru, double-post 409. reviewer (ses_e50abe0cf) PASS: inspeksi latest.json/jsonl + recompute metrik/fingerprint cocok docs, `make test-eval` 11 passed, `make test-api` 102 passed, eval harness tolak non-mock, A8 artefak konsisten kontrak.
+- L4 iter1: subagent worker gagal (quota "Free usage limit reached", ses_e50a9b8ae). Orchestrator fallback: verifikasi/gap-check nyata (fitur L4 inti sudah ada di working tree uncommitted). PASS (self-review berbasis evidence): backend `pytest -q` 119 passed, `eval/tests` 11 passed, web 10 passed + build, dist secret grep nihil. Cakupan: ingest auth opsional default OFF + tests/tooling/clients/scenario, GET telemetry query read-only terfilter+paginasi deterministik + tests, alerting best-effort, docs/.env.example/README/OpenAPI/types diperbarui.
 
-Status: done — T1..T8 semua PASS. Final verification dijalankan reviewer sebagai bagian T8.
+## Catatan akhir
+- Mode subagent untuk L1-L3; L4 fallback karena quota subagent. Semua keputusan PASS didukung bukti perintah nyata.
+- A7/A8 diverifikasi PASS pada state baru (L3). Perubahan L4 tidak menyentuh pipeline eval/E2E.
+- Risiko/residual: ingest auth default OFF (backward-compatible) — set `INGEST_API_KEY` sebelum ekspos. Repo punya perubahan uncommitted besar; pertimbangkan commit/PR terpisah saat kamu siap (di luar loop ini, tidak dilakukan otomatis).

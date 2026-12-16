@@ -1,0 +1,9 @@
+TASK: Fix second real GitHub backend CI failures
+
+Load `test-driven-development`, `systematic-debugging`, and `github`. Own only `.github/workflows/ci.yml`, `apps/api/tests/test_ci_workflows.py`, `apps/api/tests/test_smoke_registry.py`, and `.loop/tasks/GITHUB-CICD-CI-FIX2.result.md`. No app source, Compose edit, `.env` reading, deploy/merge/commit/push. Parent handles remote.
+
+Evidence run 47060500730 after import fix: 437 passed, 3 failed, 2 skipped.
+1. `test_compose_scenario_api.py::test_scenario_profile_compose_config_is_valid`: compose file has service `env_file: ../.env`; GitHub checkout has no `.env`. Test explicitly uses safe `.env.example` for interpolation, but Compose still validates referenced service env_file. Small workflow fix: create repo-root `.env` from tracked `.env.example` in backend job before tests (synthetic/example values only). Use a named step, no secrets. Add workflow contract test proving this step occurs before pytest and copies exactly `.env.example` to `.env`.
+2. `test_smoke_registry.py` computes checkout fallback as `Path(__file__).resolve().parents[2] / "config/services.yaml"`, resolving to `apps/config/services.yaml`. Actual file is repo `config/services.yaml`; correct ancestor is `parents[3]`. Fix test path only. Add explicit assertion that fallback location exists / correct checkout path without weakening shipped registry tests.
+
+TDD: show RED for contract/path before edits, GREEN focused tests. Reproduce both original failures if practical using clean checkout assumptions without reading `.env`. Run full host-compatible targeted tests, YAML parse, `git diff --check`. No full suite/build. Artifact first line STATUS: done|blocked; exact diff, RED/GREEN, assumptions. REPORT_READY exact path, end.

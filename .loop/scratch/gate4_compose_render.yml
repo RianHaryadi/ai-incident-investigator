@@ -1,0 +1,192 @@
+name: ai-incident-investigator-prod
+services:
+  api:
+    depends_on:
+      db:
+        condition: service_healthy
+        required: true
+      migrate:
+        condition: service_completed_successfully
+        required: true
+    environment:
+      ALEMBIC_SCRIPT_LOCATION: /app/migrations
+      ALERT_TELEGRAM_BOT_TOKEN: placeholder-telegram-token
+      ALERT_TELEGRAM_CHAT_ID: placeholder-chat-id
+      ALERT_TIMEOUT_SECONDS: "5"
+      ALERT_WEBHOOK_URL: ""
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://placeholder_user:placeholder_password@db:5432/placeholder_db
+      DETECTION_DB_POOL_RATIO_THRESHOLD: "0.90"
+      DETECTION_ERROR_RATE_THRESHOLD: "0.10"
+      DETECTION_LATENCY_P95_THRESHOLD_MS: "1000"
+      DETECTION_WINDOW_SECONDS: "300"
+      INGEST_API_KEY: placeholder-ingest-key
+      INVESTIGATION_AUTO_TRIGGER: "true"
+      LLM_API_KEY: placeholder-llm-key
+      LLM_BASE_URL: https://api.openai.com/v1
+      LLM_MODEL: placeholder-model
+      LLM_PROMPT_MAX_CHARS: "8000"
+      LLM_PROVIDER: openai_compatible
+      OPERATOR_API_KEY: placeholder-operator-key
+      TICKET_INCIDENT_BASE_URL: ""
+      TICKET_PROVIDER: none
+      TICKET_TIMEOUT_SECONDS: "5"
+      TICKET_WEBHOOK_AUTH_HEADER: ""
+      TICKET_WEBHOOK_AUTH_VALUE: ""
+      TICKET_WEBHOOK_URL: ""
+    expose:
+      - "8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready',timeout=5).status==200
+          else 1)
+      timeout: 10s
+      interval: 15s
+      retries: 6
+      start_period: 30s
+    image: ghcr.io/rianharyadi/ai-incident-investigator-api:placeholder
+    networks:
+      default: null
+      investigator: null
+    pull_policy: always
+    restart: unless-stopped
+  db:
+    environment:
+      POSTGRES_DB: placeholder_db
+      POSTGRES_PASSWORD: placeholder_password
+      POSTGRES_USER: placeholder_user
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U placeholder_user -d placeholder_db
+      timeout: 5s
+      interval: 10s
+      retries: 12
+      start_period: 20s
+    image: postgres:16
+    networks:
+      default: null
+    restart: unless-stopped
+    volumes:
+      - type: volume
+        source: pgdata
+        target: /var/lib/postgresql/data
+        volume: {}
+  migrate:
+    command:
+      - alembic
+      - upgrade
+      - head
+    depends_on:
+      db:
+        condition: service_healthy
+        required: true
+    environment:
+      ALEMBIC_SCRIPT_LOCATION: /app/migrations
+      ALERT_TELEGRAM_BOT_TOKEN: placeholder-telegram-token
+      ALERT_TELEGRAM_CHAT_ID: placeholder-chat-id
+      ALERT_WEBHOOK_URL: ""
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://placeholder_user:placeholder_password@db:5432/placeholder_db
+      INGEST_API_KEY: placeholder-ingest-key
+      LLM_API_KEY: placeholder-llm-key
+      LLM_MODEL: placeholder-model
+      LLM_PROVIDER: openai_compatible
+      OPERATOR_API_KEY: placeholder-operator-key
+      TICKET_INCIDENT_BASE_URL: ""
+      TICKET_PROVIDER: none
+      TICKET_TIMEOUT_SECONDS: "5"
+      TICKET_WEBHOOK_AUTH_HEADER: ""
+      TICKET_WEBHOOK_AUTH_VALUE: ""
+      TICKET_WEBHOOK_URL: ""
+    image: ghcr.io/rianharyadi/ai-incident-investigator-api:placeholder
+    networks:
+      default: null
+    pull_policy: always
+    restart: 'no'
+  scheduler:
+    command:
+      - python
+      - -m
+      - scripts.run_scheduler
+    depends_on:
+      api:
+        condition: service_healthy
+        required: true
+    environment:
+      APP_ENV: production
+      OPERATOR_API_KEY: placeholder-operator-key
+      SCHEDULER_API_URL: http://api:8000
+      SCHEDULER_INTERVAL_SECONDS: "60"
+      SCHEDULER_WINDOW_SECONDS: "300"
+    image: ghcr.io/rianharyadi/ai-incident-investigator-api:placeholder
+    networks:
+      default: null
+    pull_policy: always
+    restart: unless-stopped
+  smoke:
+    command:
+      - python
+      - -m
+      - scripts.run_smoke
+    depends_on:
+      api:
+        condition: service_healthy
+        required: true
+    environment:
+      APP_ENV: production
+      INGEST_API_KEY: placeholder-ingest-key
+      SMOKE_API_URL: http://api:8000
+      SMOKE_DEADMAN_URL: ""
+      SMOKE_VERSION_STATE_PATH: /var/lib/investigator-smoke/versions.json
+    image: ghcr.io/rianharyadi/ai-incident-investigator-api:placeholder
+    networks:
+      default: null
+    pull_policy: always
+    restart: unless-stopped
+    volumes:
+      - type: volume
+        source: smoke_version_state
+        target: /var/lib/investigator-smoke
+        volume: {}
+  web:
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      api:
+        condition: service_healthy
+        required: true
+    environment:
+      DASHBOARD_BASIC_AUTH_PASSWORD: placeholder-password
+      DASHBOARD_BASIC_AUTH_USER: placeholder-user
+      OPERATOR_API_KEY: placeholder-operator-key
+    expose:
+      - "80"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
+      timeout: 5s
+      interval: 15s
+      retries: 6
+      start_period: 10s
+    image: ghcr.io/rianharyadi/ai-incident-investigator-web:placeholder
+    networks:
+      default: null
+    pull_policy: always
+    restart: unless-stopped
+networks:
+  default:
+    name: ai-incident-investigator-prod_default
+    driver: bridge
+  investigator:
+    name: investigator-internal
+    external: true
+volumes:
+  pgdata:
+    name: ai-incident-investigator-prod_pgdata
+  smoke_version_state:
+    name: ai-incident-investigator-prod_smoke_version_state

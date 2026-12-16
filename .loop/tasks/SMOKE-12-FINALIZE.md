@@ -1,0 +1,1 @@
+ARTIFACT ONLY now. No more repo/task browsing or commands. Based on commit diffs and known gates (migration 4 passed, registry 13 passed), write `.loop/tasks/SMOKE-12-REVIEW.review.md` with honest PASS/FAIL, exact issues and coverage limits. If evidence insufficient, FAIL; do not inspect more. Print REPORT_READY and end turn.

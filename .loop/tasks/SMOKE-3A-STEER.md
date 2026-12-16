@@ -1,0 +1,1 @@
+STOP discovery. Do not inspect local env or compose. Write RED tests now, run focused RED, implement runner, run GREEN, write artifact. You own only files in SMOKE-3A brief. Do not create/edit uv.lock. Maximum remaining 12 minutes; at deadline write STATUS: blocked with current evidence rather than continue browsing.
