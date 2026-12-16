@@ -45,6 +45,11 @@ export function IncidentListPage() {
   const [services, setServices] = useState<ServiceOut[]>([]);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setRefreshKey((key) => key + 1), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     listServices(controller.signal)
       .then((items) => {

@@ -1,0 +1,18 @@
+services:
+  - name: inventaris-filing
+    environment: demo
+    type: internal
+    tier: critical
+    owner: Rian Haryadi
+    base_url: http://inventaris-monitor:8080
+    checks:
+      - name: application-health
+        path: /up
+        timeout_s: 3
+        follow_redirects: false
+        expect_contains: Application up
+      - name: admin-login
+        path: /admin/login
+        timeout_s: 3
+        follow_redirects: false
+        expect_contains: Sign in

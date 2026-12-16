@@ -216,6 +216,7 @@ def send_telegram(
     except Exception:
         logger.warning("Telegram alert failed", exc_info=True)
         return False
+    logger.info("Telegram alert delivered")
     return True
 
 

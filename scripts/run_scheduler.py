@@ -73,7 +73,9 @@ class HeartbeatMonitor:
                 {"metric_name": HEARTBEAT_METRIC, "limit": 1}
             )
             request = urllib.request.Request(
-                f"{API_URL}/api/v1/telemetry/metrics?{query}", method="GET"
+                f"{API_URL}/api/v1/telemetry/metrics?{query}",
+                headers={"X-Operator-Key": OPERATOR_KEY} if OPERATOR_KEY else {},
+                method="GET",
             )
             with urllib.request.urlopen(request, timeout=30) as response:
                 payload = json.loads(response.read().decode("utf-8"))

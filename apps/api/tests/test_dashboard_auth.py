@@ -36,6 +36,12 @@ def test_private_reads_reject_anonymous_and_legacy_credentials(dashboard):
     assert dashboard.get("/health/live").status_code == 200
 
 
+def test_machine_operator_can_read_without_dashboard_cookie(dashboard, monkeypatch):
+    monkeypatch.setattr(get_settings(), "operator_api_key", "test-operator-monitor-key")
+    assert dashboard.get("/api/v1/telemetry/metrics", headers={"X-Operator-Key": "wrong"}).status_code == 401
+    assert dashboard.get("/api/v1/telemetry/metrics", headers={"X-Operator-Key": "test-operator-monitor-key"}).status_code == 200
+
+
 def test_cookie_grants_access_without_storing_raw_token(dashboard, db):
     response = sign_in(dashboard)
     assert response.status_code == 303

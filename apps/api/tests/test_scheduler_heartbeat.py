@@ -35,6 +35,7 @@ class Response:
 
 
 def test_missing_heartbeat_alerts_once(monkeypatch) -> None:
+    monkeypatch.setattr(run_scheduler, "OPERATOR_KEY", "test-scheduler-operator")
     requests = []
     alerts = []
     started = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
@@ -63,6 +64,7 @@ def test_missing_heartbeat_alerts_once(monkeypatch) -> None:
     assert requests[0][0].full_url.endswith(
         "/api/v1/telemetry/metrics?metric_name=smoke_runner_heartbeat&limit=1"
     )
+    assert requests[0][0].get_header("X-operator-key") == "test-scheduler-operator"
     assert alerts == [
         "[investigator] smoke runner heartbeat missing; probes may have stopped"
     ]

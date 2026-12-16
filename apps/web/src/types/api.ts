@@ -158,6 +158,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/smoke/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Smoke */
+        post: operations["run_smoke_api_v1_smoke_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/smoke/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Smoke Status */
+        get: operations["get_smoke_status_api_v1_smoke_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/telemetry/logs": {
         parameters: {
             query?: never;
@@ -805,6 +839,41 @@ export interface components {
          * @enum {string}
          */
         Severity: "debug" | "info" | "warning" | "error" | "critical";
+        /** SmokeCheckStatus */
+        SmokeCheckStatus: {
+            /** Checked At */
+            checked_at: string | null;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Name */
+            name: string;
+            /** Passed */
+            passed: boolean | null;
+            /** Path */
+            path: string;
+            /** Reason */
+            reason: string | null;
+            /** Status Code */
+            status_code: number | null;
+        };
+        /** SmokeRunRequest */
+        SmokeRunRequest: {
+            /** Environment */
+            environment: string;
+            /** Service Name */
+            service_name: string;
+        };
+        /** SmokeServiceStatus */
+        SmokeServiceStatus: {
+            /** Checks */
+            checks: components["schemas"]["SmokeCheckStatus"][];
+            /** Environment */
+            environment: string;
+            /** Interval Seconds */
+            interval_seconds: number;
+            /** Name */
+            name: string;
+        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -1322,6 +1391,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceOut"][];
+                };
+            };
+        };
+    };
+    run_smoke_api_v1_smoke_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmokeRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmokeServiceStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_smoke_status_api_v1_smoke_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmokeServiceStatus"][];
                 };
             };
         };

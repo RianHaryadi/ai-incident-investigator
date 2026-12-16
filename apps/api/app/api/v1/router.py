@@ -10,11 +10,13 @@ from app.api.v1.endpoints import (
     incidents,
     investigations,
     services,
+    smoke,
     telemetry,
 )
 
 api_router = APIRouter(dependencies=[Depends(enforce_dashboard_access)])
 api_router.include_router(services.router)
+api_router.include_router(smoke.router)
 api_router.include_router(telemetry.router)
 api_router.include_router(deployments.router)
 api_router.include_router(detection.router)

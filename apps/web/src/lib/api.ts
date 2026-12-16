@@ -6,6 +6,7 @@ export type IncidentListResponse = components["schemas"]["IncidentListResponse"]
 export type IncidentStatus = components["schemas"]["IncidentStatus"];
 export type Severity = components["schemas"]["Severity"];
 export type ServiceOut = components["schemas"]["ServiceOut"];
+export type SmokeServiceStatus = components["schemas"]["SmokeServiceStatus"];
 export type InvestigationCreateOut =
   components["schemas"]["InvestigationCreateOut"];
 export type InvestigationDetailOut =
@@ -195,6 +196,17 @@ export function getIncident(
 
 export function listServices(signal?: AbortSignal): Promise<ServiceOut[]> {
   return request<ServiceOut[]>("/api/v1/services", { signal });
+}
+
+export function getSmokeStatus(signal?: AbortSignal): Promise<SmokeServiceStatus[]> {
+  return request<SmokeServiceStatus[]>("/api/v1/smoke/status", { signal });
+}
+
+export function runSmokeCheck(service: SmokeServiceStatus): Promise<SmokeServiceStatus> {
+  return request<SmokeServiceStatus>("/api/v1/smoke/run", {
+    method: "POST",
+    body: { service_name: service.name, environment: service.environment },
+  });
 }
 
 export function acknowledgeIncident(

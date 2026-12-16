@@ -1,4 +1,4 @@
-# Personal interview demo: isolated data, mock reports, no company integrations.
+# Personal monitoring: isolated data, explicit model/alerts, no company integrations.
 name: investigator-demo
 
 services:
@@ -28,8 +28,14 @@ services:
       DASHBOARD_BASIC_AUTH_USER: ${DASHBOARD_BASIC_AUTH_USER:?DASHBOARD_BASIC_AUTH_USER is required}
       DASHBOARD_BASIC_AUTH_PASSWORD: ${DASHBOARD_BASIC_AUTH_PASSWORD:?DASHBOARD_BASIC_AUTH_PASSWORD is required}
       DASHBOARD_PUBLIC_URL: ${DASHBOARD_PUBLIC_URL:-http://localhost:18080}
-      LLM_PROVIDER: mock
-      LLM_MODEL: mock-model
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_MODEL: ${LLM_MODEL:-mock-model}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      SMOKE_REGISTRY_PATH: config/services.demo.yaml
+      SMOKE_CRITICAL_INTERVAL_SECONDS: "30"
+      SMOKE_CRITICAL_FAILURE_THRESHOLD: "2"
+      INVESTIGATION_AUTO_TRIGGER: "true"
       ALEMBIC_SCRIPT_LOCATION: /app/migrations
     depends_on:
       db:
@@ -38,7 +44,13 @@ services:
 
   api:
     image: ${API_IMAGE:?API_IMAGE is required}
-    environment: *api_environment
+    environment:
+      <<: *api_environment
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
+    networks:
+      - default
+      - monitoring
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -47,6 +59,44 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+    restart: unless-stopped
+
+  smoke:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    command: ["python", "-m", "scripts.run_smoke"]
+    environment:
+      APP_ENV: demo
+      SMOKE_API_URL: http://api:8000
+      INGEST_API_KEY: ${INGEST_API_KEY:?INGEST_API_KEY is required}
+      SMOKE_REGISTRY_PATH: config/services.demo.yaml
+      SMOKE_CRITICAL_INTERVAL_SECONDS: "30"
+      SMOKE_RETRIES: "1"
+      SMOKE_RETRY_DELAY_SECONDS: "0.5"
+      SMOKE_VERSION_STATE_PATH: /var/lib/investigator-smoke/versions.json
+    volumes:
+      - smoke-state:/var/lib/investigator-smoke
+    networks:
+      - default
+      - monitoring
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  scheduler:
+    image: ${API_IMAGE:?API_IMAGE is required}
+    command: ["python", "-m", "scripts.run_scheduler"]
+    environment:
+      SCHEDULER_API_URL: http://api:8000
+      SCHEDULER_INTERVAL_SECONDS: "10"
+      SCHEDULER_WINDOW_SECONDS: "300"
+      OPERATOR_API_KEY: ${OPERATOR_API_KEY:?OPERATOR_API_KEY is required}
+      SMOKE_HEARTBEAT_STALE_SECONDS: "120"
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:-}
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   web:
@@ -69,3 +119,9 @@ services:
 
 volumes:
   pgdata:
+  smoke-state:
+
+networks:
+  monitoring:
+    external: true
+    name: investigator-monitoring

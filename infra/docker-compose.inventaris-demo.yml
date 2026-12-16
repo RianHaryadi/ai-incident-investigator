@@ -1,0 +1,93 @@
+name: inventaris-monitor
+
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: inventaris_monitor
+      MYSQL_USER: inventaris_monitor
+      MYSQL_PASSWORD: ${INVENTARIS_DB_PASSWORD:?INVENTARIS_DB_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${INVENTARIS_DB_ROOT_PASSWORD:?INVENTARIS_DB_ROOT_PASSWORD is required}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    networks:
+      default:
+        aliases: [inventaris-monitor-db]
+    restart: unless-stopped
+
+  migrate:
+    image: ${INVENTARIS_TEST_IMAGE:?INVENTARIS_TEST_IMAGE is required}
+    entrypoint: ["php", "artisan"]
+    command: ["migrate", "--force"]
+    environment: &application_environment
+      APP_NAME: Inventaris Test
+      APP_ENV: beta
+      APP_DEBUG: "false"
+      APP_KEY: ${INVENTARIS_APP_KEY:?INVENTARIS_APP_KEY is required}
+      APP_URL: http://localhost:18081
+      APP_LOCALE: en
+      DB_CONNECTION: mysql
+      DB_URL: ""
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_DATABASE: inventaris_monitor
+      DB_USERNAME: inventaris_monitor
+      DB_PASSWORD: ${INVENTARIS_DB_PASSWORD:?INVENTARIS_DB_PASSWORD is required}
+      FILESYSTEM_DISK: local
+      ATTACHMENT_DISK: public
+      MAIL_MAILER: log
+      LOG_CHANNEL: stderr
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      AUTORUN_ENABLED: "true"
+      AUTORUN_LARAVEL_MIGRATION: "false"
+      AUTORUN_LARAVEL_MIGRATION_FORCE: "false"
+      AUTORUN_LARAVEL_MIGRATION_SEED: "false"
+      AUTORUN_LARAVEL_STORAGE_LINK: "true"
+      AUTORUN_LARAVEL_CONFIG_CACHE: "true"
+      AUTORUN_LARAVEL_ROUTE_CACHE: "true"
+      AUTORUN_LARAVEL_VIEW_CACHE: "true"
+      SSL_MODE: "off"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    image: ${INVENTARIS_TEST_IMAGE:?INVENTARIS_TEST_IMAGE is required}
+    environment:
+      <<: *application_environment
+      DB_HOST: inventaris-monitor-db
+    volumes:
+      - storage:/var/www/html/storage
+    ports:
+      - "127.0.0.1:18081:8080"
+    networks:
+      default:
+      monitoring:
+        aliases: [inventaris-monitor]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+    restart: unless-stopped
+
+volumes:
+  database:
+  storage:
+
+networks:
+  default:
+  monitoring:
+    external: true
+    name: investigator-monitoring

@@ -1374,6 +1374,139 @@
         "title": "Severity",
         "type": "string"
       },
+      "SmokeCheckStatus": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "passed",
+          "status_code",
+          "duration_ms",
+          "reason",
+          "checked_at"
+        ],
+        "title": "SmokeCheckStatus",
+        "type": "object"
+      },
+      "SmokeRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "environment": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Environment",
+            "type": "string"
+          },
+          "service_name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Service Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service_name",
+          "environment"
+        ],
+        "title": "SmokeRunRequest",
+        "type": "object"
+      },
+      "SmokeServiceStatus": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/SmokeCheckStatus"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "environment": {
+            "title": "Environment",
+            "type": "string"
+          },
+          "interval_seconds": {
+            "title": "Interval Seconds",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "environment",
+          "interval_seconds",
+          "checks"
+        ],
+        "title": "SmokeServiceStatus",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -2181,6 +2314,72 @@
         "summary": "Get Services",
         "tags": [
           "services"
+        ]
+      }
+    },
+    "/api/v1/smoke/run": {
+      "post": {
+        "operationId": "run_smoke_api_v1_smoke_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmokeRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmokeServiceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Smoke",
+        "tags": [
+          "smoke"
+        ]
+      }
+    },
+    "/api/v1/smoke/status": {
+      "get": {
+        "operationId": "get_smoke_status_api_v1_smoke_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SmokeServiceStatus"
+                  },
+                  "title": "Response Get Smoke Status Api V1 Smoke Status Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Smoke Status",
+        "tags": [
+          "smoke"
         ]
       }
     },

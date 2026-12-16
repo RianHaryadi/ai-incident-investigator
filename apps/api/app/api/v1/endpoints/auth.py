@@ -94,6 +94,10 @@ def _secure_cookie() -> bool:
 
 def enforce_dashboard_access(request: Request, db: Session = Depends(get_db)) -> None:
     if request.method in {"GET", "HEAD"}:
+        expected = get_settings().operator_api_key
+        provided = request.headers.get("X-Operator-Key", "")
+        if expected and hmac.compare_digest(provided.encode(), expected.encode()):
+            return
         _require_session(request, db)
     elif request.cookies.get(COOKIE):
         _same_origin(request)

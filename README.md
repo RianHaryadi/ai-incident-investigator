@@ -14,6 +14,26 @@ kredensial di file mode `600` di luar repository. Jalankan Compose memakai
 `--env-file`. Setelah memasang domain, set `DASHBOARD_PUBLIC_URL=https://<domain>`
 dan recreate service API. Port database dan API tetap privat.
 
+Monitoring pribadi memakai `config/services.demo.yaml`: Inventaris diperiksa
+setiap 30 detik, dua kegagalan berurutan membuat incident. Scheduler menjalankan
+detection setiap 10 detik, otomatis membuat laporan, lalu mengirim alert incident,
+laporan, dan recovery ke `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID`.
+Model default tetap `mock`; model nyata memakai `LLM_PROVIDER`, `LLM_MODEL`,
+`LLM_BASE_URL`, dan `LLM_API_KEY` dari secret store pribadi.
+
+Halaman `/monitoring` menampilkan hasil terakhir dan tombol **Check now** untuk
+target terdaftar. Hasil kedaluwarsa ditandai unknown; daftar incident memperbarui
+diri setiap 15 detik. Worker internal memakai `X-Operator-Key` untuk membaca
+heartbeat; kredensial operator tetap tidak masuk browser.
+
+Instance Inventaris uji memakai `infra/docker-compose.inventaris-demo.yml`,
+MySQL/storage terpisah, dan port loopback `18081`. Kedua stack bergabung lewat
+network Docker internal `investigator-monitoring` (buat sekali dengan
+`docker network create --internal --label purpose=investigator-personal investigator-monitoring`).
+Sediakan `INVENTARIS_TEST_IMAGE`, `INVENTARIS_APP_KEY`, `INVENTARIS_DB_PASSWORD`,
+dan `INVENTARIS_DB_ROOT_PASSWORD` pada env file khusus uji, lalu jalankan Compose
+dengan `--env-file`. Jangan salin env atau data produksi ke instance uji.
+
 Backend FastAPI + PostgreSQL dan dashboard React untuk mendeteksi incident dari
 telemetry, mengumpulkan evidence, lalu menghasilkan hipotesis root cause dengan
 LLM yang output-nya divalidasi. Fokus MVP: satu skenario demo

@@ -2,6 +2,7 @@ import { Link, Navigate, Outlet, Route, Routes } from "react-router-dom";
 
 import { Layout } from "../components/Layout";
 import { LoginPage } from "../features/LoginPage";
+import { SmokePage } from "../features/SmokePage";
 import { IncidentDetailPage } from "../features/incidents/IncidentDetailPage";
 import { IncidentListPage } from "../features/incidents/IncidentListPage";
 
@@ -29,6 +30,7 @@ export function AppRoutes() {
       <Route element={<Layout><Outlet /></Layout>}>
         <Route path="/" element={<Navigate to="/incidents" replace />} />
         <Route path="/incidents" element={<IncidentListPage />} />
+        <Route path="/monitoring" element={<SmokePage />} />
         <Route path="/incidents/:id" element={<IncidentDetailPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

@@ -22,6 +22,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </p>
           </Link>
           <nav aria-label="Main navigation" className="flex items-center gap-3">
+            <NavLink to="/monitoring" className={navLinkClass}>Monitoring</NavLink>
             <NavLink to="/incidents" className={navLinkClass}>
               Incidents
             </NavLink>
